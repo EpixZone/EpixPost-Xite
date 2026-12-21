@@ -8,10 +8,10 @@ const TARGET = "epix12fdtj0j77kltvdw2eqfzw392mr34r2al22mqrf";
 const OTHER = "epix1p0stmcza0xjkvv0vnjlk0ypr7xsunt4lxkhgcm";
 const POLICY = "epix-xite-removal-v1", NOW = 1793210400;
 const clone = value => JSON.parse(JSON.stringify(value));
-function snapshot(sequence = 1, action = "remove") {
+function snapshot(sequence = 1, action = "remove", target = TARGET) {
   return Registry.buildSnapshot({policyId: POLICY, authority: AUTHORITY, sequence,
     issuedAt: NOW - 10, expiresAt: 0, records: [{
-      removedKey: Registry.targetKey(POLICY, "address", TARGET), policyId: POLICY,
+      removedKey: Registry.targetKey(POLICY, "address", target), policyId: POLICY,
       subjectKind: "address", action, reasonCode: action === "remove" ? "malware" : "reinstated",
       decisionId: "R-" + sequence, revision: sequence, authority: AUTHORITY
     }]});
@@ -205,4 +205,16 @@ test("storage availability and write errors fail closed without erasing known re
   delayed.page.local_storage = {theme: "light"}; loaded(); await pending;
   assert.equal(delayed.client.check(OTHER).status, "allowed");
   assert.equal(delayed.page.local_storage.theme, "light");
+});
+
+test("hybrid hubs respect removals without changing legacy target keys", async () => {
+  const hybrid = "epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adzssg3m5n";
+  const data = snapshot(1, "remove", hybrid);
+  const {client} = setup(data);
+  await client.configure(info(data));
+  assert.equal(client.check(hybrid).status, "removed");
+  assert.equal(client.check(TARGET).status, "allowed");
+  assert.equal(client.check(hybrid.slice(0, -1) + "q").status, "verification_unavailable");
+  // Correct Bech32m checksum with non-canonical trailing bits.
+  assert.equal(Registry.normalizeAddress("epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adz3d79wfp"), null);
 });

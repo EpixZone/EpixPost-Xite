@@ -11,9 +11,11 @@ const usersDefault = JSON.parse(read("hub-xite/data-default/users/content-defaul
 const app = "epix1p0stmcza0xjkvv0vnjlk0ypr7xsunt4lxkhgcm";
 const source = "epix12fdtj0j77kltvdw2eqfzw392mr34r2al22mqrf";
 const address = "epix1talk58lw26c0cyrtuu8axptne2p6zf33s7xxwu";
+const hybrid = "epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adzssg3m5n";
 const include = "data/users/content.json";
 
-function fixture() {
+function fixture(target = address) {
+  const address = target;
   const defaults = {[source]: {title: "Epix Post Hub"}};
   const context = vm.createContext({
     window: {}, _: text => text,
@@ -124,8 +126,9 @@ test("never replaces an unrelated manifest, a different administrator or a custo
   }
 });
 
-function ownerFixture() {
-  const {context, input} = fixture();
+function ownerFixture(target = address) {
+  const {context, input} = fixture(target);
+  const {address} = input;
   Object.assign(context, {LogMixin: {log() {}}, Time: {timestamp: () => 111}, Text: {fileEncode: JSON.stringify}});
   for (const name of ["HubCommunityView", "ContentHubs", "User"]) {
     vm.runInContext(read("js/" + name + ".js"), context);
@@ -240,4 +243,13 @@ test("changing accounts during a write blocks publishing and automatic or manual
   f.owner.checkPendingHub();
   await f.owner.finishHubSetup(address);
   assert.equal(f.calls.length, before);
+});
+
+test("new hybrid hubs retain the clone address through setup, profile and announcement", async () => {
+  const f = ownerFixture(hybrid);
+  await f.create();
+  assert.equal(f.Page.local_storage.pending_hub, undefined);
+  assert.equal(JSON.parse(f.files.get(f.profile)).hub, hybrid);
+  assert.equal(JSON.parse(f.files.get(f.original)).hub_announce[0].address, hybrid);
+  assert.equal(f.calls.filter(c => c.command === "siteClone").length, 1);
 });

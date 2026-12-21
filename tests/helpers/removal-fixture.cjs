@@ -10,6 +10,7 @@ module.exports = function installRemovalFixture(context) {
   context.__installedRemovalFixture = true;
   if (!vm.isContext(context)) vm.createContext(context);
   context.window ||= {};
+  context.window.RemovalRegistry = require('../../js/utils/RemovalRegistry.js');
   const decisions = new Map();
   const policy = context.window.RemovalPolicy = {
     decisions,

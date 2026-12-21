@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const crypto = require("node:crypto");
 
 const SOURCE = "epix12fdtj0j77kltvdw2eqfzw392mr34r2al22mqrf";
+const HYBRID = "epix18c9p9yndy6yrnjweq98t7yv7629xvauesc08vg9uykh7eye4adzssg3m5n";
 const TARGET = "epix1searchd8hcnyfacvklmszzxwx9ptnf5rde04xf";
 const OTHER = "epix1p0stmcza0xjkvv0vnjlk0ypr7xsunt4lxkhgcm";
 const NOW = 1792699200;
@@ -840,4 +841,18 @@ test("the unavailable filter counts only each reviewer's latest verified, unwith
   check([updated],1);
   check([updated,row("bob",{deleted:1})],0);
   assert.equal(community.getSummary(TARGET).stale_availability_count,1);
+});
+
+test("hybrid addresses are valid review targets but cannot sign identity reviews", () => {
+  const {community, Page, calls} = fixture();
+  assert.equal(community.normalizeAddress(HYBRID), HYBRID);
+  assert.equal(community.normalizeAddress(HYBRID.toUpperCase()), HYBRID);
+  assert.equal(community.normalizeAddress(HYBRID.slice(0, -1) + "q"), null);
+  assert.equal(community.normalizeAddress("1BoatSLRHtKNngkdXEeobR76b53LETtpyT"), null);
+  assert.equal(community.summarize([row("alice", {address: HYBRID, rating: "g"})])[HYBRID].rating, "g");
+  Page.site_info.auth_address = HYBRID;
+  let error;
+  community.saveReview(HYBRID, {rating: "g"}, result => { error = result.error; });
+  assert.match(error, /Select an xId/);
+  assert.equal(calls.length, 0);
 });
