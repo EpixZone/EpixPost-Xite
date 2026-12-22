@@ -53,6 +53,10 @@ epix1p0stmcza0xjkvv0vnjlk0ypr7xsunt4lxkhgcm/
 
 ## Hub
 
+You can join a hub using its 43-character legacy or 63-character hybrid
+Xite address. New hub clones keep their full address when announced,
+reviewed or moderated. Review signatures still use linked xID accounts.
+
 - **Address:** `epix12fdtj0j77kltvdw2eqfzw392mr34r2al22mqrf`
 - **Merged type:** `EpixPost`
 

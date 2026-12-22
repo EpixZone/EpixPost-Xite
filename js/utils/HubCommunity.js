@@ -9,26 +9,16 @@
   var SIGNATURE_VERSION = 1;
   var has = function(object, key) { return Object.prototype.hasOwnProperty.call(object, key); };
 
-  // Same classic Bech32 format as the node: epix + a 20-byte address.
-  // Validating the checksum prevents URLs, paths, and mistyped targets from
-  // becoming distinct identities in the community directory.
+  // Use the same checksum and padding rules for hubs as the removal policy.
+  // The registry also knows about historical Base58 targets, which are not hubs.
   function normalizeAddress(value) {
-    if (typeof value !== "string") return null;
-    value = value.trim();
-    if (value !== value.toLowerCase() && value !== value.toUpperCase()) return null;
-    value = value.toLowerCase();
-    if (!/^epix1[023456789acdefghjklmnpqrstuvwxyz]{38}$/.test(value)) return null;
-    var alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-    var expanded = [3, 3, 3, 3, 0, 5, 16, 9, 24];
-    for (var i = 5; i < value.length; i++) expanded.push(alphabet.indexOf(value[i]));
-    var check = 1;
-    var generators = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
-    expanded.forEach(function(part) {
-      var top = check >>> 25;
-      check = ((check & 0x1ffffff) << 5) ^ part;
-      for (var bit = 0; bit < 5; bit++) if ((top >>> bit) & 1) check ^= generators[bit];
-    });
-    return check === 1 ? value : null;
+    var address = window.RemovalRegistry.normalizeAddress(value);
+    return address && address.startsWith("epix1") ? address : null;
+  }
+
+  function normalizeSigner(value) {
+    var address = normalizeAddress(value);
+    return address && address.length === 43 ? address : null;
   }
 
   function nowSeconds() { return Math.floor(Date.now() / 1000); }
@@ -318,7 +308,7 @@
       rows.forEach(function(raw, index) {
         var row = normalizedRow(raw, now);
         if (!row || row.signature_version !== SIGNATURE_VERSION ||
-            !normalizeAddress(row.signer) || normalizeAddress(row.signer) !== row.signer || typeof row.signature !== "string" ||
+            !row.signer || normalizeSigner(row.signer) !== row.signer || typeof row.signature !== "string" ||
             !/^[A-Za-z0-9+/]{87}=$/.test(row.signature)) {
           rejected["invalid-" + index] = true; return;
         }
@@ -434,7 +424,7 @@
       }
       var identity = this.currentIdentity();
       var user = Page.user;
-      var signer = normalizeAddress(Page.site_info && Page.site_info.auth_address);
+      var signer = normalizeSigner(Page.site_info && Page.site_info.auth_address);
       if (!identity || !signer || !user || typeof user.getPath !== "function") {
         if (cb) cb(error("Select an xId and join a hub before publishing a review."));
         return;
