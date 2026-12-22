@@ -510,6 +510,7 @@
       // while a profile, review, or hub setup waits for an earlier response.
       var protected_commands = ["fileWrite", "siteSign", "sitePublish", "fileNeed", "optionalFilePin", "optionalFileDownload", "bigfileUploadInit"];
       var target = protected_commands.indexOf(command) >= 0 ? PostRemoval.mergedTarget(params) : null;
+      if (command === "recordSign") target = Array.isArray(params) ? params[2] : params?.address;
       if (command === "OptionalHelp") target = Array.isArray(params) ? params[2] : params && params.address;
       if (command === "siteClone") target = typeof params === "string" ? params : Array.isArray(params) ? params[0] : params && params.address;
       if (target && !PostRemoval.allowed(target)) {

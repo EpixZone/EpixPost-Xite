@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const signedRecord = require("./helpers/signed-record.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -278,7 +279,7 @@ for (const kind of ["post", "comment"]) {
     take("fileGet").cb(null);
     const sign = take("recordSign");
     Page.setSiteInfo(info("bob"));
-    sign.cb({ ...sign.params[0], signature: "signed" });
+    sign.cb(signedRecord(sign.params, "epix1alice"));
     assert.equal(calls.some((call) => call.command === "fileWrite"), false);
     assert.equal(calls.some((call) => call.command === "sitePublish"), false);
   });

@@ -261,16 +261,82 @@
       return Array.from(a).map((b) => b.toString(16).padStart(2, "0")).join("");
     }
 
-    // Read this user's posts.json (all signed record versions).
-    getPosts(site, cb) {
-      return Page.cmd("fileGet", [this.getPath(site) + "/posts.json", false], (data) => {
-        var container;
-        container = data ? JSON.parse(data) : null;
-        if (!container || !container.post) {
-          container = { "record_format": "epix-orset-1", "post": [] };
+    // recordSign takes the hub's own path and address separately. Only
+    // fileGet, fileWrite and sitePublish use the merger routing prefix.
+    recordTarget(site, file) {
+      const hub = site ?? this.hub;
+      const inner = "data/users/" + this.getDirectory();
+      const base = "merged-EpixPost/" + hub + "/" + inner;
+      const root = Page.merged_sites?.[hub]?.content;
+      return {
+        hub, innerPath: inner + "/" + file,
+        file: base + "/" + file, manifest: base + "/content.json",
+        signer: Page.site_info?.auth_address, generation: Page.user_identity_generation,
+        hybrid: Page.server_info?.hybrid_record_signing === true || !!root?.epix_record_keys
+      };
+    }
+
+    recordCurrent(target) {
+      const canonical = Page.merged_sites?.[target.hub]?.content?.address;
+      return target.hub && (!canonical || canonical === target.hub) &&
+        target.signer && target.signer === Page.site_info?.auth_address &&
+        target.generation === Page.user_identity_generation &&
+        target.manifest === this.getPath(target.hub) + "/content.json";
+    }
+
+    hasHybridProof(signed) {
+      const proof = signed.epix_record_proof;
+      return proof?.v === 1 && proof.signer === signed.author &&
+        typeof proof.ml_dsa_65 === "string" && proof.ml_dsa_65.length > 0 &&
+        typeof proof.signature === "string" && proof.signature.length > 0;
+    }
+
+    // The node verifies signatures during the merge. Refuse an unexpected
+    // signer, hub or collection here, before the first local write.
+    signRecord(target, record, cb, previous) {
+      const changed = {error: _("The account or hub changed. Please try again.")};
+      if (!this.recordCurrent(target)) return cb(changed);
+      return Page.cmd("recordSign", [record, target.innerPath, target.hub], signed => {
+        if (!this.recordCurrent(target)) return cb(changed);
+        if (signed?.error) return cb(signed);
+        if (typeof signed?.sign !== "string" || !signed.sign || signed.author !== target.signer ||
+            signed.ctx !== target.hub + "/" + target.innerPath) {
+          return cb({error: _("Missing or mismatched record signature. Please update EpixNet.")});
         }
-        return cb(container);
+        const required = target.hybrid || previous?.epix_record_proof || signed.epix_record_proof !== undefined;
+        if (required && !this.hasHybridProof(signed)) {
+          return cb({error: _("Missing or incomplete ML-DSA proof. Please update EpixNet.")});
+        }
+        if (!signed.epix_record_proof && !Page.legacySigningNotice) {
+          Page.legacySigningNotice = true;
+          Page.cmd("wrapperNotification", ["info", _("This node signs records with secp256k1 only. Update EpixNet for hybrid signatures.")]);
+        }
+        return cb(signed);
       });
+    }
+
+    readRecords(target, cb) {
+      return Page.cmd("fileGet", [target.file, false], data => {
+        const container = data ? JSON.parse(data) : null;
+        return cb(container?.post ? container : {record_format: "epix-orset-1", post: []});
+      });
+    }
+
+    // Keep all signed fields, including the context and the complete proof.
+    writeRecords(target, records, cb) {
+      if (!this.recordCurrent(target)) return cb({error: _("The account changed before saving.")});
+      const container = {record_format: "epix-orset-1", post: records};
+      return Page.cmd("fileWrite", [target.file, Text.fileEncode(container)], result => {
+        if (/max_size/.test(result?.error || "")) {
+          Page.cmd("wrapperNotification", ["error", _("This collection reached its size limit. Contact the hub owner.")]);
+        }
+        return cb(result);
+      });
+    }
+
+    publishRecords(target, cb) {
+      if (!this.recordCurrent(target)) return cb({error: _("The account changed before publishing.")});
+      return Page.cmd("sitePublish", {inner_path: target.manifest}, cb);
     }
 
     // Write ONE signed record to posts.json and publish. The node union-merges
@@ -278,10 +344,8 @@
     // and signs+bumps the user content.json, which propagates the merge.
     // Edits use after_write to display the locally accepted signed record.
     // Existing create/delete callers wait for the publication attempt.
-    savePost(record, site, after_publish, after_write, isCurrent) {
-      if (site == null) site = this.hub;
-      var container = { "record_format": "epix-orset-1", "post": [record] };
-      return Page.cmd("fileWrite", [this.getPath(site) + "/posts.json", Text.fileEncode(container)], (res_write) => {
+    savePost(record, target, after_publish, after_write, isCurrent) {
+      return this.writeRecords(target, [record], (res_write) => {
         if (after_write) after_write(res_write, record);
         if (res_write !== "ok") {
           if (after_publish) after_publish(res_write);
@@ -292,7 +356,9 @@
           if (after_publish) after_publish(false, true);
           return;
         }
-        return this.publishPost(site, after_publish);
+        return this.publishRecords(target, result => {
+          if (after_publish) after_publish(result, true);
+        });
       });
     }
 
@@ -309,7 +375,8 @@
     // supersedes are derived from what is on disk so the merge orders it after
     // every version this device has seen.
     editPost(post_id, changes, cb, site = this.hub) {
-      return this.getPosts(site, (container) => {
+      const target = this.recordTarget(site, "posts.json");
+      return this.readRecords(target, (container) => {
         var maxClock = 0, orig = null;
         container.post.forEach((r) => {
           if (r.post_id === post_id) {
@@ -340,14 +407,14 @@
             record["meta"] = orig.meta;
           }
         }
-        return Page.cmd("recordSign", [record], (signed) => {
-          if (!signed || signed.error) {
+        return this.signRecord(target, record, signed => {
+          if (signed.error) {
             if (cb) cb(signed);
             return;
           }
-          if (changes.deleted) return this.savePost(signed, site, cb);
-          return this.savePost(signed, site, null, cb);
-        });
+          if (changes.deleted) return this.savePost(signed, target, cb);
+          return this.savePost(signed, target, null, cb);
+        }, orig);
       });
     }
 
@@ -490,18 +557,6 @@
       });
     }
 
-    // Read this user's comments.json (all signed record versions).
-    getComments(site, cb) {
-      return Page.cmd("fileGet", [this.getPath(site) + "/comments.json", false], (data) => {
-        var container;
-        container = data ? JSON.parse(data) : null;
-        if (!container || !container.post) {
-          container = { "record_format": "epix-orset-1", "post": [] };
-        }
-        return cb(container);
-      });
-    }
-
     // Write ONE signed comment record to comments.json and publish. The node
     // union-merges the record into the on-disk set (so this never overwrites
     // another comment) and validates a merge file by each record's OWN
@@ -509,15 +564,12 @@
     // why the comment reaches the database on the write itself, instead of
     // waiting for the sign + publish round-trip the way a plain file must.
     // cb(res, record) fires on the write, cb_published once publishing is over.
-    saveComment(record, site, cb, cb_published) {
-      if (site == null) site = this.hub;
-      if (cb == null) cb = null;
-      var container = { "record_format": "epix-orset-1", "post": [record] };
-      return Page.cmd("fileWrite", [this.getPath(site) + "/comments.json", Text.fileEncode(container)], (res_write) => {
+    saveComment(record, target, cb, cb_published) {
+      return this.writeRecords(target, [record], (res_write) => {
         if (typeof cb === "function") cb(res_write, record);
         if (res_write !== "ok") return;
         Page.content.update();
-        return Page.cmd("sitePublish", { "inner_path": this.getPath(site) + "/content.json" }, (res_pub) => {
+        return this.publishRecords(target, res_pub => {
           this.log("saveComment", res_write, res_pub);
           if (typeof cb_published === "function") {
             cb_published(res_pub);
@@ -552,14 +604,13 @@
       if (reply_to) {
         record["reply_to"] = reply_to;
       }
-      return Page.cmd("recordSign", [record], (signed) => {
-        if (!signed || signed.error) {
-          if (cb) {
-            cb(signed || false, record);
-          }
+      const target = this.recordTarget(site, "comments.json");
+      return this.signRecord(target, record, signed => {
+        if (signed.error) {
+          if (cb) cb(signed, record);
           return;
         }
-        return this.saveComment(signed, site, cb, cb_published);
+        return this.saveComment(signed, target, cb, cb_published);
       });
     }
 
@@ -572,7 +623,8 @@
     // cb(true/false); false when this device holds no such comment.
     editComment(comment_id, changes, cb, site = this.hub) {
       if (cb == null) cb = null;
-      return this.getComments(site, (container) => {
+      const target = this.recordTarget(site, "comments.json");
+      return this.readRecords(target, (container) => {
         var maxClock = 0, orig = null;
         container.post.forEach((r) => {
           if (r.comment_id === comment_id) {
@@ -604,27 +656,15 @@
         if (orig.reply_to) {
           record["reply_to"] = orig.reply_to;
         }
-        return Page.cmd("recordSign", [record], (signed) => {
-          if (!signed || signed.error) {
+        return this.signRecord(target, record, signed => {
+          if (signed.error) {
             if (cb) cb(false);
             return;
           }
-          return this.saveComment(signed, site, (res) => {
+          return this.saveComment(signed, target, (res) => {
             if (cb) cb(res === "ok");
           });
-        });
-      });
-    }
-
-    // Read this user's comment_likes.json (all signed record versions).
-    getCommentLikes(site, cb) {
-      return Page.cmd("fileGet", [this.getPath(site) + "/comment_likes.json", false], (data) => {
-        var container;
-        container = data ? JSON.parse(data) : null;
-        if (!container || !container.post) {
-          container = { "record_format": "epix-orset-1", "post": [] };
-        }
-        return cb(container);
+        }, orig);
       });
     }
 
@@ -642,12 +682,8 @@
     // for anyone who does care.
     toggleCommentLike(comment_uri, liked, cb, cb_published) {
       if (cb == null) cb = null;
-      if (liked) {
-        this.comment_likes[comment_uri] = true;
-      } else {
-        delete this.comment_likes[comment_uri];
-      }
-      return this.getCommentLikes(this.hub, (container) => {
+      const target = this.recordTarget(this.hub, "comment_likes.json");
+      return this.readRecords(target, (container) => {
         var maxClock = 0, orig = null;
         container.post.forEach((r) => {
           if (r.key === comment_uri) {
@@ -671,80 +707,84 @@
           "reaction": "like",
           "date_added": Time.timestamp()
         };
-        return Page.cmd("recordSign", [record], (signed) => {
-          if (!signed || signed.error) {
+        return this.signRecord(target, record, signed => {
+          if (signed.error) {
             if (cb) cb(false);
             return;
           }
-          var container_out = { "record_format": "epix-orset-1", "post": [signed] };
-          return Page.cmd("fileWrite", [this.getPath(this.hub) + "/comment_likes.json", Text.fileEncode(container_out)], (res_write) => {
+          return this.writeRecords(target, [signed], result => {
+            if (result !== "ok") {
+              if (cb) cb(false);
+              return;
+            }
+            if (liked) this.comment_likes[comment_uri] = true;
+            else delete this.comment_likes[comment_uri];
             Page.content.update();
-            if (cb) cb(res_write === "ok");
-            return Page.cmd("sitePublish", { "inner_path": this.getPath(this.hub) + "/content.json" }, (res_pub) => {
-              this.log("toggleCommentLike", comment_uri, liked, res_write, res_pub);
-              if (typeof cb_published === "function") {
-                cb_published(res_pub);
-              }
+            if (cb) cb(true);
+            return this.publishRecords(target, result => {
+              if (cb_published) cb_published(result);
             });
           });
-        });
+        }, orig);
       });
     }
 
-    // One-time-ish migration of legacy data.json `comment[]` into comments.json.
-    // ADDITIVE and per-comment idempotent: signs only legacy comments not
-    // already in comments.json (keeping their legacy comment_id, so existing
-    // permalinks and every reply_to pointing at them keep resolving), and NEVER
-    // strips data.json.comment[] - that last-writer-wins write could clobber
-    // comments from a device whose data has not synced here yet. Runs in the
-    // background on load; converges as data syncs.
+    // Keep legacy IDs and attachment/reply metadata. Migrations are additive,
+    // never strip data.json, and only write a completely signed batch.
     migrateComments(cb, isCurrent) {
-      if (cb == null) cb = null;
-      if (isCurrent && !isCurrent()) return;
-      var done = () => { if (cb) cb(); };
-      return this.getData(this.hub, (data) => {
-        if (isCurrent && !isCurrent()) return;
-        var legacy = (data && data.comment) || [];
+      return this.migrateRecords("comment", cb, isCurrent);
+    }
+
+    migratePosts(cb, isCurrent) {
+      return this.migrateRecords("post", cb, isCurrent);
+    }
+
+    migrateRecords(kind, cb, isCurrent) {
+      const target = this.recordTarget(this.hub, kind + "s.json");
+      const current = () => (!isCurrent || isCurrent()) && this.recordCurrent(target);
+      const done = result => { if (cb) cb(result); };
+      if (!current()) return;
+      return this.getData(target.hub, data => {
+        if (!current()) return;
+        const legacy = data?.[kind] || [];
         if (!legacy.length) return done();
-        return this.getComments(this.hub, (container) => {
-          if (isCurrent && !isCurrent()) return;
-          var have = {};
-          container.post.forEach((r) => { have[r.comment_id] = true; });
-          var todo = legacy.filter((c) => !have[c.comment_id]);
+        return this.readRecords(target, container => {
+          if (!current()) return;
+          const id = kind + "_id";
+          const have = new Set(container.post.map(r => String(r[id])));
+          const todo = legacy.filter(r => !have.has(String(r[id])));
           if (!todo.length) return done();
-          var signed = [];
-          var i = 0;
-          var signNext = () => {
-            if (isCurrent && !isCurrent()) return;
-            if (i >= todo.length) {
-              if (!signed.length) return done();
-              // One union-write + one publish for the whole batch.
-              var merged = { "record_format": "epix-orset-1", "post": signed };
-              return Page.cmd("fileWrite", [this.getPath(this.hub) + "/comments.json", Text.fileEncode(merged)], () => {
-                if (isCurrent && !isCurrent()) return;
+          const signed = [];
+          const next = () => {
+            if (!current()) return;
+            if (signed.length === todo.length) {
+              return this.writeRecords(target, signed, result => {
+                if (!current()) return;
+                if (result !== "ok") return done(result);
                 Page.content.update();
-                return Page.cmd("sitePublish", { "inner_path": this.getPath(this.hub) + "/content.json" }, () => done());
+                return this.publishRecords(target, done);
               });
             }
-            var c = todo[i++];
-            var record = {
-              "nonce": this.randNonce(),
-              "clock": 1,
-              "supersedes": 0,
-              "deleted": false,
-              "comment_id": c.comment_id,
-              "post_uri": c.post_uri,
-              "body": c.body,
-              "date_added": c.date_added
+            const item = todo[signed.length];
+            const record = {
+              nonce: this.randNonce(), clock: 1, supersedes: 0, deleted: false,
+              [id]: item[id], body: item.body, date_added: item.date_added
             };
-            if (c.reply_to != null) record["reply_to"] = c.reply_to;
-            return Page.cmd("recordSign", [record], (s) => {
-              if (isCurrent && !isCurrent()) return;
-              if (s && !s.error) signed.push(s);
-              return signNext();
+            if (kind === "comment") {
+              record.post_uri = item.post_uri;
+              if (item.reply_to != null) record.reply_to = item.reply_to;
+            } else if (item.meta != null) record.meta = item.meta;
+            return this.signRecord(target, record, result => {
+              if (!current()) return;
+              if (result.error) {
+                Page.cmd("wrapperNotification", ["error", _("Could not sign older records.") + " " + result.error]);
+                return done(result);
+              }
+              signed.push(result);
+              return next();
             });
           };
-          return signNext();
+          return next();
         });
       });
     }
@@ -833,61 +873,6 @@
       }, isCurrent);
     }
 
-    // One-time-ish migration of legacy data.json `post[]` into posts.json.
-    // ADDITIVE and per-post idempotent: signs only legacy posts not already in
-    // posts.json (keeping their legacy post_id for URL/edit continuity), and
-    // NEVER strips data.json.post[] (that LWW write could clobber posts not yet
-    // synced). Runs in the background on load; converges as data syncs.
-    migratePosts(cb, isCurrent) {
-      if (cb == null) cb = null;
-      if (isCurrent && !isCurrent()) return;
-      var done = () => { if (cb) cb(); };
-      return this.getData(this.hub, (data) => {
-        if (isCurrent && !isCurrent()) return;
-        var legacy = (data && data.post) || [];
-        if (!legacy.length) return done();
-        return this.getPosts(this.hub, (container) => {
-          if (isCurrent && !isCurrent()) return;
-          var have = {};
-          container.post.forEach((r) => { have[r.post_id] = true; });
-          var todo = legacy.filter((p) => !have[p.post_id]);
-          if (!todo.length) return done();
-          var signed = [];
-          var i = 0;
-          var signNext = () => {
-            if (isCurrent && !isCurrent()) return;
-            if (i >= todo.length) {
-              // One union-write + one publish for the whole batch.
-              var merged = { "record_format": "epix-orset-1", "post": signed };
-              if (!signed.length) return done();
-              return Page.cmd("fileWrite", [this.getPath(this.hub) + "/posts.json", Text.fileEncode(merged)], () => {
-                if (isCurrent && !isCurrent()) return;
-                Page.content.update();
-                return Page.cmd("sitePublish", { "inner_path": this.getPath(this.hub) + "/content.json" }, () => done());
-              });
-            }
-            var p = todo[i++];
-            var record = {
-              "post_id": p.post_id,
-              "nonce": this.randNonce(),
-              "clock": 1,
-              "supersedes": 0,
-              "deleted": false,
-              "body": p.body,
-              "date_added": p.date_added
-            };
-            if (p.meta != null) record["meta"] = p.meta;
-            return Page.cmd("recordSign", [record], (s) => {
-              if (isCurrent && !isCurrent()) return;
-              if (s && !s.error) signed.push(s);
-              return signNext();
-            });
-          };
-          return signNext();
-        });
-      });
-    }
-
     post(body, meta, image_base64, cb, isCurrent) {
       // A new post is a fresh signed record. The node fills in `author` and the
       // derived immutable `post_id`, then signs it; savePost union-merges it
@@ -903,21 +888,23 @@
       if (meta) {
         record["meta"] = Text.jsonEncode(meta);
       }
-      return Page.cmd("recordSign", [record], (signed) => {
-        if (!signed || signed.error || signed.post_id == null || (isCurrent && !isCurrent())) {
+      const target = this.recordTarget(this.hub, "posts.json");
+      const current = () => this.hub === target.hub && this.recordCurrent(target) && (!isCurrent || isCurrent());
+      return this.signRecord(target, record, signed => {
+        if (signed.error || signed.post_id == null || !current()) {
           if (cb) cb(false);
           return;
         }
         var afterImage = (result) => {
-          if (result !== "ok" || (isCurrent && !isCurrent())) {
+          if (result !== "ok" || !current()) {
             if (cb) cb(false);
             return;
           }
-          return this.savePost(signed, this.hub, cb, null, isCurrent);
+          return this.savePost(signed, target, cb, null, current);
         };
         // The image is keyed by the node-derived post_id.
         if (image_base64) {
-          return this.fileWrite(signed.post_id + ".jpg", image_base64, afterImage, isCurrent);
+          return this.fileWrite(signed.post_id + ".jpg", image_base64, afterImage, current);
         }
         return afterImage("ok");
       });

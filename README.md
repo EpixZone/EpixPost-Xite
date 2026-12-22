@@ -60,6 +60,25 @@ reviewed or moderated. Review signatures still use linked xID accounts.
 - **Address:** `epix12fdtj0j77kltvdw2eqfzw392mr34r2al22mqrf`
 - **Merged type:** `EpixPost`
 
+## Signing user records
+
+Posts, comments, replies and comment likes use `recordSign`. Each signature
+binds the destination hub and the exact file inside that hub. For example,
+a reply is signed for `data/users/alice.epix/comments.json` on the selected
+hub. The merger prefix is used only for file operations and publication.
+Edits, deletions and imports from older profiles use the same rules.
+
+When EpixNet advertises `serverInfo.hybrid_record_signing`, Epix Post requires
+the returned ML-DSA-65 proof alongside the secp256k1 signature. A hub with
+an explicit signing roster also requires both. Older nodes with file-bound
+classical signing can still write classical records with a notice. Epix Post
+refuses to downgrade an existing hybrid record or retry an unscoped signature.
+
+Hybrid proofs add roughly 7 KiB per record, including edits and deletions.
+Hub owners can review the per-collection `merge_files` limits in
+`data/users/content.json` when planning capacity. Changing a hub policy
+requires signing and publishing the updated manifest.
+
 ## Database
 
 - **File:** `merged-EpixPost/EpixPost.db`

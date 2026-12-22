@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const signedRecord = require("./helpers/signed-record.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -47,7 +48,8 @@ function fixture() {
   }
   function sign() {
     const {args, cb} = take("recordSign");
-    cb({...args[0], post_id: 21, sign: "signed"});
+    assert.equal(args[1], "data/users/alice.epix/posts.json");
+    cb(signedRecord(args, "alice"));
   }
   login("alice");
   return {page, composer, calls, login, open, take, sign};

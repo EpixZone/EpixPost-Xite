@@ -5,6 +5,7 @@ const { chromium, firefox } = require("playwright");
 const path = require("node:path");
 process.chdir(path.join(__dirname, ".."));
 const assert = require("node:assert/strict");
+const signedRecord = require("./helpers/signed-record.cjs");
 const fs = require("fs"),
   { DatabaseSync } = require("node:sqlite");
 const read = (file) => JSON.parse(fs.readFileSync(file));
@@ -197,7 +198,7 @@ async function open(browser, name, width) {
     c.calls.push(cmd);
     switch (cmd) {
       case "serverInfo":
-        return { user_settings: { language: "en" } };
+        return { hybrid_record_signing: true, user_settings: { language: "en" } };
       case "siteInfo":
         return info();
       case "wrapperGetLocalStorage":
@@ -264,7 +265,9 @@ async function open(browser, name, width) {
             ? JSON.stringify(files.get(inner(p)))
             : null;
       case "recordSign":
-        return { ...p[0], author: name + ".epix", post_id: ++serial, signature: "test" };
+        assert.ok(sites.has(p[2]));
+        assert.ok(p[1].startsWith("data/users/" + name + ".epix/"));
+        return signedRecord(p, info().auth_address, ++serial);
       case "fileWrite": {
         const k = inner(p),
           site = k.split("/")[0];
@@ -278,6 +281,10 @@ async function open(browser, name, width) {
           const rules = files.get(site + "/data/users/content.json").user_contents.permission_rules[".*"]
             .merge_files;
           assert.equal(rules?.[file.split("/").pop()]?.class, "epix-orset-1");
+          for (const record of data.post) {
+            assert.equal(record.ctx, k);
+            assert.equal(record.epix_record_proof.signer, info().auth_address);
+          }
           data.post = [...(files.get(k)?.post || []), ...data.post];
         }
         files.set(k, data);
