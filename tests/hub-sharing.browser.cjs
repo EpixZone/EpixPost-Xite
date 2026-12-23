@@ -151,8 +151,9 @@ async function open(browser, name, width) {
   };
   c.sync = sync;
   sync(source);
-  c.push = async (address, file) =>
-    page.evaluate(
+  c.push = async (address, file) => {
+    if (c.slowProfiles) await c.f.evaluate(() => window.dispatchEvent(new Event("scroll")));
+    await page.evaluate(
       ({ address, file }) =>
         window.send({
           cmd: "setSiteInfo",
@@ -165,6 +166,7 @@ async function open(browser, name, width) {
         }),
       { address, file },
     );
+  };
   const inner = (p) =>
     String(typeof p === "string" ? p : Array.isArray(p) ? p[0] : p.inner_path).replace(
       /^merged-EpixPost\//,
@@ -213,7 +215,7 @@ async function open(browser, name, width) {
       case "mergerSiteList":
         return rows();
       case "xidResolveBatch":
-        return {};
+        return c.slowProfiles || {};
       case "OptionalHelpList":
         return {};
       case "OptionalHelp":
@@ -295,11 +297,19 @@ async function open(browser, name, width) {
           const dir = site + "/data/users/" + name + ".epix/";
           assert.ok(path.startsWith(dir));
           files.set(dir + "content.json", { user: name });
-          for (const [k, v] of files) if (k.startsWith(dir)) network.set(k, structuredClone(v));
+          const changed = [file];
+          for (const [k, v] of files) if (k.startsWith(dir)) {
+            if (k !== path && JSON.stringify(v) !== JSON.stringify(network.get(k))) {
+              changed.push(k.slice(site.length + 1));
+            }
+            network.set(k, structuredClone(v));
+          }
           for (const peer of clients)
             if (peer !== c && peer.sites.has(site)) {
               peer.sync(site);
-              setTimeout(() => peer.push(site, file), 10);
+              setTimeout(async () => {
+                for (const path of changed) await peer.push(site, path);
+              }, 10);
             }
         }
         return "ok";
@@ -362,6 +372,26 @@ async function compose(c, body) {
   await f.locator(".composer-modal").waitFor({ state: "detached" });
   await f.locator(".post-list .post").filter({ hasText: body }).first().waitFor();
 }
+// Keep the reader's page open and hold every profile lookup until the
+// incoming content has rendered. c.push also puts a scroll timer in flight.
+async function expectLive(reader, publish, item) {
+  let release;
+  reader.slowProfiles = new Promise(resolve => { release = resolve; });
+  const before = reader.calls.length;
+  const watch = await reader.f.evaluateHandle(() => Page.content.post_list.query_rows.subscription);
+  try {
+    await publish();
+    await item.waitFor();
+    assert.ok(reader.calls.slice(before).includes("xidResolveBatch"));
+    assert.ok(await reader.f.evaluate(previous =>
+      previous && previous === Page.content.post_list.query_rows.subscription, watch),
+      "an incoming file reuses the active feed or thread subscription");
+  } finally {
+    await watch.dispose();
+    delete reader.slowProfiles;
+    release({});
+  }
+}
 async function run(browser) {
   const a = await open(browser, "alice", 1280),
     b = await open(browser, "bob", 390);
@@ -392,10 +422,17 @@ async function run(browser) {
   console.log("Passed — Bob discovered, downloaded and joined it while keeping his default hub");
   await nav(b, "Home");
   await b.f.getByText("Upper loop is clear", { exact: true }).first().waitFor();
-  await compose(b, "I can bring a map");
+  await expectLive(a, () => compose(b, "I can bring a map"),
+    a.f.getByText("I can bring a map", { exact: true }).first());
+  console.log("Passed live desktop delivery with pending scroll and profile requests");
   const post = (c) => c.f.locator(".post-list .post").filter({ hasText: "Upper loop is clear" }).first();
   await post(b).locator("a.added").first().click();
   await b.f.locator(".thread .comment-create textarea").first().fill("Is it muddy?");
+  assert.ok(await b.f.evaluate(() => {
+    const feed = Page.content_feed;
+    return [feed.post_list, feed.activity_list, feed.new_user_list, feed.suggested_user_list]
+      .every(list => !list.query_rows);
+  }), "opening a thread releases all feed subscriptions");
   await b.f.locator(".thread .comment-create .button-submit").first().click();
   await b.f.locator(".thread .comment:not(.pending)").filter({ hasText: "Is it muddy?" }).waitFor();
   assert.ok(network.has(target + "/data/users/bob.epix/comments.json"));
@@ -405,7 +442,9 @@ async function run(browser) {
   const reply = a.f.locator(".comment").filter({ hasText: "Is it muddy?" }).first();
   await reply.locator(".icon-reply").click();
   await reply.locator("textarea").fill("Dry today.");
-  await reply.locator(".button-submit").click();
+  await expectLive(b, () => reply.locator(".button-submit").click(),
+    b.f.locator(".thread .nested").filter({ hasText: "Dry today." }));
+  console.log("Passed live phone-width reply delivery before reload");
   await a.f.locator(".thread .comment.nested:not(.pending)").filter({ hasText: "Dry today." }).waitFor();
   await b.load();
   await post(b).locator("a.added").first().click();
@@ -419,6 +458,18 @@ async function run(browser) {
   console.log(
     "Passed — Both accounts posted, read each other’s posts and exchanged a nested reply after reload",
   );
+  await a.f.evaluate(hub => Page.navigate("?Profile/" + hub + "/alice.epix"), target);
+  await a.f.waitForFunction(() => Page.content === Page.content_profile && Page.content_profile.post_count === 2);
+  assert.ok(await a.f.evaluate(() => !Page.content_thread.post_list.query_rows),
+    "opening the profile releases the old thread");
+  await nav(a, "Home");
+  await post(a).waitFor();
+  assert.ok(await a.f.evaluate(() => {
+    const profile = Page.content_profile;
+    return profile.stats_query.cancelled && profile.profile_query.cancelled &&
+      [profile.post_list, profile.activity_list, profile.user_list].every(list => !list.query_rows);
+  }), "leaving a profile stops all profile subscriptions");
+  console.log("Passed feed, thread and profile subscription cleanup");
   const c = await open(browser, "cara", 820);
   // Cara has the default hub but has not received the announcement yet.
   for (const [k, v] of c.files) if (k.endsWith("/data.json")) delete v.hub_announce;

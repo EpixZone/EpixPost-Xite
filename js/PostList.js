@@ -81,9 +81,20 @@
       return feed_hub;
     }
 
+    stopWatching() {
+      this.query_rows?.cancel();
+      this.query_rows = null;
+      clearTimeout(this.scroll_timer);
+      this.scroll_timer = null;
+      if (this.tag_more) Page.scrollwatcher.items = Page.scrollwatcher.items.filter(item => item[1] !== this.tag_more);
+    }
+
     update() {
       this.need_update = false;
-      if (this.query_rows) this.query_rows.cancel();
+      const feed_hub = this.getFeedHub();
+      const sources = PostRemoval.sqlScope("json.site");
+      const scope = JSON.stringify([this.directories, this.filter_post_ids, feed_hub, sources]);
+      this.stopWatching();
       this.query_failed = false;
       const queries = this.query_rows = new QueryRows(() => {
         this.query_failed = true;
@@ -95,17 +106,13 @@
         Page.projector.scheduleRender();
       });
       var param = {};
-      var where;
-      if (this.directories === "all") {
-        where = "WHERE post_id IS NOT NULL AND post.date_added < " + (Time.timestamp() + 120) + " ";
-      } else {
-        where = "WHERE directory IN " + Text.sqlIn(this.directories) + " AND post_id IS NOT NULL AND post.date_added < " + (Time.timestamp() + 120) + " ";
+      var where = "WHERE post_id IS NOT NULL ";
+      if (this.directories !== "all") {
+        where += "AND directory IN " + Text.sqlIn(this.directories) + " ";
       }
       if (this.filter_post_ids) {
         where += "AND post_id IN " + Text.sqlIn(this.filter_post_ids) + " ";
       }
-      var feed_hub = this.getFeedHub();
-      const scope = JSON.stringify([this.directories, this.filter_post_ids, feed_hub]);
       if (scope !== this.content_scope) {
         this.content_scope = scope;
         this.item_list.sync([]);
@@ -117,15 +124,18 @@
         where += "AND json.site = :feed_hub ";
         param.feed_hub = feed_hub;
       }
-      where += "AND " + PostRemoval.sqlScope("json.site") + " ";
-      var query = "SELECT * FROM post LEFT JOIN json ON (post.json_id = json.json_id) " + where + " ORDER BY date_added DESC LIMIT " + (this.limit + 1);
+      where += "AND " + sources + " ";
+      const limit = this.limit;
+      const query = () => "SELECT * FROM post LEFT JOIN json ON (post.json_id = json.json_id) " + where +
+        "AND post.date_added < " + (Time.timestamp() + 120) + " ORDER BY date_added DESC LIMIT " + (limit + 1);
       this.logStart("Update");
-      queries.run([query, param], (rows) => {
+      let initial = true;
+      queries.watch(query, param, (rows, batch) => {
         // A post served by several hubs renders once per hub on purpose:
         // hubs are separate communities (each row's key includes the site).
         // Only use the extra row to decide whether to show the More link.
-        const has_more = rows.length > this.limit;
-        if (has_more) rows = rows.slice(0, this.limit);
+        const has_more = rows.length > limit;
+        if (has_more) rows = rows.slice(0, limit);
         var post_uris = [];
         var all_addresses = [];
         for (var j = 0; j < rows.length; j++) {
@@ -141,7 +151,7 @@
         }
         var p_comments = new Deferred();
         var p_likes = new Deferred();
-        this.queryComments(queries, post_uris, (comment_rows) => {
+        this.queryComments(batch, post_uris, (comment_rows) => {
           var comment_db = {};
           var comment_uris = [];
           for (var k = 0; k < comment_rows.length; k++) {
@@ -155,7 +165,7 @@
           }
           // Counts come in one query for every comment on the page, not one
           // per comment, so a busy thread is still a single round trip.
-          this.queryCommentLikes(queries, comment_uris, (like_rows) => {
+          this.queryCommentLikes(batch, comment_uris, (like_rows) => {
             var clike_db = {};
             for (var m = 0; m < like_rows.length; m++) {
               clike_db[like_rows[m]["comment_uri"]] = like_rows[m]["likes"];
@@ -176,7 +186,7 @@
             p_comments.resolve();
           });
         });
-        this.queryLikes(queries, post_uris, (like_rows) => {
+        this.queryLikes(batch, post_uris, (like_rows) => {
           var like_db = {};
           for (var k = 0; k < like_rows.length; k++) {
             like_db[like_rows[k]["post_uri"]] = like_rows[k]["likes"];
@@ -187,28 +197,35 @@
           p_likes.resolve();
         });
         Deferred.join(p_comments, p_likes).then(() => {
+          batch.finish();
+          if (!initial) this.noanim = true;
+          initial = false;
+          if (this.query_failed) {
+            this.query_failed = false;
+            Page.projector.scheduleRender();
+          }
           var content_key = this.getContentKey(rows);
           if (this.loaded && content_key === this.content_key) {
             if (this.has_more !== has_more) {
               this.has_more = has_more;
               Page.projector.scheduleRender();
-              if (has_more) this.addScrollwatcher();
             }
+            if (has_more && !Page.scrollwatcher.items.some(item => item[1] === this.tag_more)) this.addScrollwatcher();
             this.logEnd("Update (unchanged)");
             return;
           }
-          Page.resolveXidProfiles(all_addresses, () => {
-            if (queries.cancelled) return;
-            this.content_key = content_key;
-            this.has_more = has_more;
-            this.item_list.sync(rows);
-            this.loaded = true;
-            this.logEnd("Update");
-            Page.projector.scheduleRender();
-            if (this.has_more) this.addScrollwatcher();
-          });
+          this.content_key = content_key;
+          this.has_more = has_more;
+          this.item_list.sync(rows);
+          this.loaded = true;
+          this.logEnd("Update");
+          Page.projector.scheduleRender();
+          if (this.has_more) this.addScrollwatcher();
+          // The index already has the signed content. Names and avatars can
+          // arrive later, and their response must never restore old rows.
+          Page.resolveXidProfiles(all_addresses, () => Page.projector.scheduleRender());
         });
-      });
+      }, {hub: feed_hub, related: true});
     }
 
     handleRetryClick() {
@@ -224,7 +241,10 @@
     }
 
     addScrollwatcher() {
-      setTimeout(() => {
+      if (this.scroll_timer != null) return;
+      this.scroll_timer = setTimeout(() => {
+        this.scroll_timer = null;
+        if (!this.has_more || !this.tag_more) return;
         for (var i = 0; i < Page.scrollwatcher.items.length; i++) {
           if (Page.scrollwatcher.items[i][1] === this.tag_more) {
             Page.scrollwatcher.items.splice(i, 1);

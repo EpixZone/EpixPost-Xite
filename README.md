@@ -131,6 +131,20 @@ devices still follow the node's whole-file last-writer-wins behavior. Review
 writes and publication failures are surfaced; a timed-out publication may have
 succeeded, so reload before retrying.
 
+### Live updates
+
+The feed, open threads, profiles, activity and user directory subscribe to
+the local index through EpixFrame’s `watchDbQuery`. Each subscription reads
+once on opening. It checks again after relevant hub events, successful local
+writes, a socket reconnect or a return to the foreground. The node still
+has to receive and index a peer’s record before a query can display it.
+
+A post can gain a reply or a like while its own row stays unchanged. Epix Post
+therefore reads replies and counts with each post result and displays the
+complete set together. Incoming events during a read request one follow-up
+read. The app shows signed content while names and avatars resolve, and
+cancels obsolete subscriptions when the reader navigates or changes filters.
+
 ### Development checks
 
 No build step or additional packages are required:
@@ -170,8 +184,10 @@ for Chromium or `BROWSER=firefox node tests/hub-sharing.browser.cjs` for Firefox
 Set `BROWSER_PATH` to select a browser executable. Each account runs the app in
 a separate browser context with its own SQLite index. The test simulates
 EpixNet commands, signing, and file transfers in memory. It covers creating and
-announcing a hub, discovering and joining it, posting and replying after reload,
-and downloading by address without joining. It uses no live keys or peers.
+announcing a hub, discovering and joining it, and downloading by address without
+joining. It checks that open desktop and phone-width views display incoming
+posts and replies during scrolling while xID lookups are pending, then checks
+the data again after reload. It uses no live keys or peers.
 
 To compare navigation or startup with the original source, extract commit `b4df249` into
 an `EpixPost-before` directory next to this repository, serve their parent

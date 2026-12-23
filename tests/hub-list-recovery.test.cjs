@@ -76,7 +76,7 @@ function page() {
   vm.runInContext(source, context);
   const Page = base.Page = base.window.Page;
   base.LogMixin = {log() {}};
-  for (const file of ["utils/HubCommunity.js", "HubCommunityView.js", "ContentHubs.js"]) {
+  for (const file of ["utils/RateLimit.js", "utils/HubCommunity.js", "HubCommunityView.js", "ContentHubs.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", file), "utf8"), context);
     Object.assign(base, base.window);
   }
@@ -104,7 +104,8 @@ function page() {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/ContentThread.js"), "utf8"), context);
     return new base.window.ContentThread();
   };
-  return { Page, calls, timers, errors, answer, siteInfo, thread, hubs, policy: base.RemovalPolicy, advance: (ms) => { now += ms; } };
+  return { Page, calls, timers, errors, answer, siteInfo, thread, hubs, policy: base.RemovalPolicy,
+    rateLimit: base.RateLimit, advance: (ms) => { now += ms; } };
 }
 
 test("a hub list the node could not answer yet is retried, not stored", () => {
@@ -280,6 +281,82 @@ test("a reopened websocket refreshes the site info instead of doing nothing", ()
 function hubEvent(kind, extra) {
   return Object.assign({ address: HUB, event: [kind, "data/users/x.epix/data.json"], peers: 3 }, extra || {});
 }
+
+test("a hub management refresh survives a pending scroll", () => {
+  const {Page, timers, rateLimit} = page();
+  Page.merged_sites[HUB] = {address: HUB};
+  const updates = [];
+  Page.content = {update(mode) { updates.push(mode); }};
+  let scrolled = false;
+  const scroll = function() { scrolled = true; }.bind({});
+  const start = timers.length;
+  rateLimit(200, scroll);
+  Page.onRequest("setSiteInfo", {params: hubEvent("file_done", {event: ["file_done", "data/users/x.epix/posts.json"]})});
+  for (const timer of timers.slice(start)) if (timer.delay <= 500) timer.fn();
+  assert.ok(scrolled);
+  assert.deepEqual(updates, ["noanim"]);
+});
+
+test("a hub snapshot refreshes an unwatched view only for its own hubs", () => {
+  const {Page} = page();
+  Page.merged_sites[HUB] = {address: HUB};
+  const updates = [];
+  Page.content = {update(mode) { updates.push(mode); }};
+  Page.setSiteInfo(hubEvent("updated", {address: "unrelated.epix"}));
+  assert.deepEqual(updates, []);
+  Page.setSiteInfo(hubEvent("updated"));
+  assert.deepEqual(updates, ["noanim"]);
+});
+
+test("index events use the current watch without restarting the whole view", () => {
+  const {Page, timers} = page();
+  Page.merged_sites[HUB] = {address: HUB};
+  let restarts = 0;
+  Page.content = {stopWatching() {}, update() { restarts++; }};
+  const start = timers.length;
+  for (const kind of ["updated", "file_done", "file_deleted"]) Page.setSiteInfo(hubEvent(kind));
+  for (const timer of timers.slice(start)) if (timer.delay <= 500) timer.fn();
+  assert.equal(restarts, 0);
+  Page.updateSiteInfo = cb => cb();
+  Page.refreshHubScope();
+  assert.equal(restarts, 0, "a reconnect with the same hubs keeps live SQL");
+  Page.updateSiteInfo = cb => { Page.merged_sites = {}; cb(); };
+  Page.refreshHubScope();
+  assert.equal(restarts, 1, "a removed hub requires new SQL");
+});
+
+test("progress and images repaint the banner without restarting feed lookups", () => {
+  const {Page, timers} = page();
+  Page.merged_sites[HUB] = {address: HUB};
+  const updates = [];
+  Page.content = {update(mode) { updates.push(mode); }};
+  const start = timers.length;
+  Page.setSiteInfo(hubEvent("file_added"));
+  Page.setSiteInfo(hubEvent("file_failed"));
+  Page.setSiteInfo(hubEvent("file_done", {event: ["file_done", "data/users/x.epix/image.jpg"]}));
+  for (const timer of timers.slice(start)) if (timer.delay <= 500) timer.fn();
+  assert.deepEqual(updates, []);
+  assert.equal(Page.hub_sync.last, "data/users/x.epix/image.jpg");
+});
+
+test("hub administration refreshes at both ends of a burst", () => {
+  const {Page, timers} = page();
+  Page.merged_sites[HUB] = {address: HUB};
+  const updates = [];
+  Page.content = {update(mode) { updates.push(mode); }};
+  const start = timers.length;
+  for (const name of ["content.json", "posts.json", "comments.json", "comment_likes.json"]) {
+    Page.setSiteInfo(hubEvent("file_done", {event: ["file_done", "data/users/x.epix/" + name]}));
+  }
+  assert.deepEqual(updates, ["noanim"]);
+  const next = timers.length;
+  for (const timer of timers.slice(start, next)) if (timer.delay <= 500) timer.fn();
+  assert.deepEqual(updates, ["noanim", "noanim"]);
+  Page.setSiteInfo(hubEvent("file_done"));
+  assert.equal(updates.length, 2, "a continuous download stays throttled");
+  for (const timer of timers.slice(next)) if (timer.delay <= 500) timer.fn();
+  assert.equal(updates.length, 3);
+});
 
 test("a pass that starts and lands nothing keeps the bar up for one wait window only", () => {
   const { Page } = page();

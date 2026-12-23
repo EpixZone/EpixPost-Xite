@@ -47,42 +47,54 @@
       return feed_hub;
     }
 
+    stopWatching() {
+      this.query_rows?.cancel();
+      this.query_rows = null;
+      clearTimeout(this.update_timer);
+    }
+
     queryActivities(cb) {
-      if (this.query_rows) this.query_rows.cancel();
+      this.stopWatching();
       this.query_failed = false;
       const queries = this.query_rows = new QueryRows(() => {
         this.query_failed = true;
         Page.projector.scheduleRender();
       });
-      var where;
-      if (this.directories === "all") {
-        where = "WHERE date_added > " + (Time.timestamp() - 60 * 60 * 24 * 2) + " AND date_added < " + (Time.timestamp() + 120) + " ";
-      } else {
-        where = "WHERE json.directory IN " + Text.sqlIn(this.directories) + " AND date_added < " + (Time.timestamp() + 120) + " ";
-      }
       var feed_hub = this.getFeedHub();
-      const scope = JSON.stringify([this.directories, feed_hub]);
+      const sources = PostRemoval.sqlScope("json.site");
+      const scope = JSON.stringify([this.directories, feed_hub, sources]);
       if (scope !== this.content_scope) {
         this.content_scope = scope;
         this.activities = null;
         this.content_key = null;
         this.found = 0;
       }
-      if (feed_hub) {
-        where += "AND json.site = :feed_hub ";
-      }
-      where += "AND " + PostRemoval.sqlScope("json.site") + " ";
-      var query = "SELECT\n 'comment' AS type, json.*,\n json.site || '/' || post_uri AS subject, body, date_added, comment.comment_id AS comment_id,\n NULL AS subject_auth_address, NULL AS subject_hub, NULL AS subject_user_name\nFROM\n json\nLEFT JOIN comment USING (json_id)\n " + where + "\n\nUNION ALL\n\nSELECT\n 'post_like' AS type, json.*,\n json.site || '/' || post_uri AS subject, '' AS body, date_added, NULL AS comment_id,\n NULL AS subject_auth_address, NULL AS subject_hub, NULL AS subject_user_name\nFROM\n json\nLEFT JOIN post_like USING (json_id)\n " + where;
-      if (this.directories !== "all") {
-        query += "UNION ALL\n\nSELECT\n 'follow' AS type, json.*,\n follow.hub || '/' || follow.auth_address AS subject, '' AS body, date_added, NULL AS comment_id,\n follow.auth_address AS subject_auth_address, follow.hub AS subject_hub, follow.user_name AS subject_user_name\nFROM\n json\nLEFT JOIN follow USING (json_id)\n " + where;
-      }
-      query += "\nORDER BY date_added DESC\nLIMIT " + (this.limit + 1);
+      const limit = this.limit;
+      const query = () => {
+        var where;
+        if (this.directories === "all") {
+          where = "WHERE date_added > " + (Time.timestamp() - 60 * 60 * 24 * 2) + " AND date_added < " + (Time.timestamp() + 120) + " ";
+        } else {
+          where = "WHERE json.directory IN " + Text.sqlIn(this.directories) + " AND date_added < " + (Time.timestamp() + 120) + " ";
+        }
+        if (feed_hub) {
+          where += "AND json.site = :feed_hub ";
+        }
+        where += "AND " + sources + " ";
+        var query = "SELECT\n 'comment' AS type, json.*,\n json.site || '/' || post_uri AS subject, body, date_added, comment.comment_id AS comment_id,\n NULL AS subject_auth_address, NULL AS subject_hub, NULL AS subject_user_name\nFROM\n json\nLEFT JOIN comment USING (json_id)\n " + where + "\n\nUNION ALL\n\nSELECT\n 'post_like' AS type, json.*,\n json.site || '/' || post_uri AS subject, '' AS body, date_added, NULL AS comment_id,\n NULL AS subject_auth_address, NULL AS subject_hub, NULL AS subject_user_name\nFROM\n json\nLEFT JOIN post_like USING (json_id)\n " + where;
+        if (this.directories !== "all") {
+          query += "UNION ALL\n\nSELECT\n 'follow' AS type, json.*,\n follow.hub || '/' || follow.auth_address AS subject, '' AS body, date_added, NULL AS comment_id,\n follow.auth_address AS subject_auth_address, follow.hub AS subject_hub, follow.user_name AS subject_user_name\nFROM\n json\nLEFT JOIN follow USING (json_id)\n " + where;
+        }
+        query += "\nORDER BY date_added DESC\nLIMIT " + (limit + 1);
+        return query;
+      };
       var params = {};
       if (feed_hub) {
         params.feed_hub = feed_hub;
       }
       this.logStart("Update");
-      queries.run([query, params], (rows) => {
+      let initial = true;
+      queries.watch(query, params, (rows, batch) => {
         var directories = [];
         rows = rows.filter(function(row) { return row.subject; });
         var all_addresses = [];
@@ -101,7 +113,7 @@
           if (row.auth_address) all_addresses.push(row.auth_address);
           if (subject_address) all_addresses.push(subject_address);
         }
-        queries.run(["SELECT * FROM json WHERE ?", { directory: directories }], (subject_rows) => {
+        batch.run(["SELECT * FROM json WHERE ?", { directory: directories }], (subject_rows) => {
           var subject_db = {};
           for (var j = 0; j < subject_rows.length; j++) {
             var subject_row = subject_rows[j];
@@ -130,14 +142,19 @@
             last_row = row;
           }
           if (row_group.length) row_groups.push(row_group);
-          Page.resolveXidProfiles(all_addresses, () => {
-            if (queries.cancelled) return;
-            this.found = rows.length;
-            this.logEnd("Update");
-            cb(row_groups);
-          });
+          batch.finish();
+          if (!initial) this.noanim = true;
+          initial = false;
+          if (this.query_failed) {
+            this.query_failed = false;
+            Page.projector.scheduleRender();
+          }
+          this.found = rows.length;
+          this.logEnd("Update");
+          cb(row_groups);
+          Page.resolveXidProfiles(all_addresses, () => Page.projector.scheduleRender());
         });
-      });
+      }, {hub: feed_hub, related: true});
     }
 
     handleRetryClick() {
@@ -291,8 +308,7 @@
 
     update(delay) {
       if (delay == null) delay = 600;
-      if (this.query_rows) this.query_rows.cancel();
-      clearInterval(this.update_timer);
+      this.stopWatching();
       if (!this.need_update) {
         this.update_timer = setTimeout(() => {
           this.need_update = true;
