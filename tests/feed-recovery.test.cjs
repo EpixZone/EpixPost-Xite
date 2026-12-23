@@ -36,11 +36,12 @@ function fixture({ deferProfiles = false } = {}) {
       resolveXidProfiles: (addresses, cb) => deferProfiles ? profiles.push(cb) : cb(),
       setLoadingProgress: (...args) => progress.push(args),
       on_loaded: { resolved: false },
-      handleLinkClick() {}, local_storage: { settings: {} }, merged_sites: {},
+      handleLinkClick() {}, local_storage: { settings: {} }, merged_sites: {epix1hub: {}},
       xid_profiles: {}, getXidDisplayName: (address, fallback) => fallback || address,
       scrollwatcher: { items: [], add() {} },
     },
   });
+  const frame = require("./helpers/watch-fixture.cjs")(context, () => now);
   for (const name of ["utils/Deferred", "utils/ItemList", "utils/QueryRows", "PostList", "ActivityList"]) {
     require("./helpers/removal-fixture.cjs")(context);
     vm.runInContext(fs.readFileSync(path.join(root, "js", name + ".js"), "utf8"), context);
@@ -80,7 +81,7 @@ function fixture({ deferProfiles = false } = {}) {
       reply(type, error);
     }
   }
-  return { context, calls, profiles, progress, timers, retryButton, take, reply, tick, exhaust,
+  return { frame, context, calls, profiles, progress, timers, retryButton, take, reply, tick, exhaust,
     get renders() { return renders; } };
 }
 
@@ -276,17 +277,136 @@ test("a replacement post update cancels retries and ignores superseded database 
   assert.equal(list.posts[0].row.body, "Current post");
 });
 
-test("a late profile resolution cannot replace a newer committed post list", () => {
+test("posts render before profile resolution and a late profile cannot restore old rows", () => {
   const f = fixture({ deferProfiles: true });
   const list = new f.context.PostList();
   list.update();
   finishPost(f, post("Stale post"));
-  assert.equal(list.loaded, false);
+  assert.equal(list.loaded, true);
+  assert.equal(list.posts[0].row.body, "Stale post");
   list.update();
   finishPost(f, post("Current post"));
+  assert.equal(list.posts[0].row.body, "Current post");
+  const renders = f.renders;
   f.profiles[1]();
+  assert.ok(f.renders > renders, "the updated profile should repaint the existing card");
   f.profiles[0]();
   assert.equal(list.posts[0].row.body, "Current post");
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("a burst during slow dependent reads publishes one complete feed, then reads once more", async () => {
+  const f = fixture();
+  const list = loadedPost(f);
+  await settle();
+  assert.equal(f.frame.active, 1);
+  f.frame.change();
+  f.tick(300);
+  f.reply("posts", [post("In flight")]);
+  for (let i = 0; i < 20; i++) f.frame.change(["file_done", "data/users/bob.epix/comments.json"]);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.timers.size, 0);
+  f.reply("comments", []);
+  f.reply("likes", []);
+  assert.equal(list.posts[0].row.body, "In flight");
+  await settle();
+  f.tick(300);
+  assert.equal(f.calls.length, 1);
+  finishPost(f, post("Final update"));
+  await settle();
+  assert.equal(list.posts[0].row.body, "Final update");
+  assert.equal(f.calls.length + f.timers.size, 0);
+});
+
+test("unchanged posts still refresh replies and like counts, including on resuming a phone", async () => {
+  const f = fixture();
+  const list = loadedPost(f);
+  await settle();
+  f.frame.change(["file_done", "data/users/bob.epix/comments.json"]);
+  f.tick(300);
+  finishPost(f, post(), [{...comment(), body: "Updated reply"}]);
+  await settle();
+  assert.equal(list.posts[0].row.comments[0].body, "Updated reply");
+  f.frame.visible(false);
+  f.frame.change(["file_deleted", "data/users/bob.epix/comment_likes.json"]);
+  assert.equal(f.calls.length + f.timers.size, 0);
+  f.frame.visible(true);
+  f.tick(300);
+  f.reply("posts", [post()]);
+  f.reply("comments", [comment()]);
+  f.reply("commentLikes", []);
+  f.reply("likes", [{post_uri: "alice.epix_1", likes: 7}]);
+  assert.equal(list.posts[0].row.comments[0].likes, 0);
+  assert.equal(list.posts[0].row.likes, 7);
+});
+
+test("a feed only follows allowed hubs and advances the SQL time window on each delivery", async () => {
+  const f = fixture();
+  const list = loadedPost(f);
+  await settle();
+  f.frame.change(["updated"], "epix1other");
+  f.frame.change(["file_added", "posts.json"]);
+  f.frame.change(["file_done", "avatar.png"]);
+  f.context.RemovalPolicy.decisions.set("epix1hub", {status: "removed"});
+  f.frame.change();
+  assert.equal(f.calls.length + f.timers.size, 0);
+  f.context.RemovalPolicy.decisions.clear();
+  f.context.Time.timestamp = () => 2000;
+  f.frame.change(["updated"]);
+  f.tick(300);
+  assert.match(f.calls[0].params[0], /post.date_added < 2120/);
+  finishPost(f, post("Recovered snapshot"));
+  assert.equal(list.posts[0].row.body, "Recovered snapshot");
+});
+
+test("changing hub filters and reopening the socket suppress older replies and scheduled retries", async () => {
+  const f = fixture();
+  f.context.Page.merged_sites = { epix1first: {}, epix1second: {} };
+  const list = loadedPost(f);
+  list.is_feed = true;
+  list.update();
+  const first = f.take("posts");
+  f.context.Page.local_storage.settings.feed_hub = "epix1second";
+  list.update();
+  assert.equal(f.frame.active, 1);
+  const second = f.take("posts");
+  assert.equal(second.params[1].feed_hub, "epix1second");
+  first.cb([post("Old hub")]);
+  second.cb([post("Old connection", "epix1second")]);
+  const stale = f.take("comments");
+  f.reply("likes", databaseError);
+  f.frame.send("wrapperClosedWebsocket");
+  stale.cb([comment()]);
+  assert.equal(f.calls.length, 0);
+  f.frame.send("wrapperOpenedWebsocket");
+  assert.equal(f.calls.length, 1);
+  finishPost(f, post("Current", "epix1second"));
+  await settle();
+  assert.equal(list.posts[0].row.body, "Current");
+  f.frame.change(["site_done"], "epix1first");
+  assert.equal(f.timers.size, 0);
+  f.frame.change(["site_done"], "epix1second");
+  f.tick(300);
+  const late = f.take("posts");
+  list.stopWatching();
+  late.cb([post("After navigation")]);
+  f.frame.change(["updated"], "epix1second");
+  assert.equal(f.frame.active, 0);
+  assert.equal(f.calls.length + f.timers.size, 0);
+});
+
+test("an activity watch rechecks subjects even when the activity itself is unchanged", async () => {
+  const f = fixture();
+  const list = loadedActivity(f);
+  await settle();
+  f.frame.change(["file_done", "data/users/alice.epix/data.json"]);
+  f.tick(300);
+  f.reply("activities", [activity()]);
+  f.reply("subjects", [{site: "epix1hub", directory: "data/users/alice.epix", user_name: "Changed"}]);
+  assert.equal(list.activities[0][0].subject.user_name, "Changed");
+  list.stopWatching();
+  assert.equal(f.frame.active, 0);
 });
 
 test("activity queries retry instead of throwing and preserve existing activity on later errors", () => {
@@ -328,7 +448,7 @@ test("failed activity subject lookups preserve the prior feed until a complete s
   assert.equal(list.activities[0][0].body, "New activity");
 });
 
-test("requesting a debounced activity update immediately cancels old queries and profile callbacks", () => {
+test("a new activity query cancels old database reads and renders before profile replies", () => {
   const f = fixture({ deferProfiles: true });
   const list = new f.context.ActivityList();
   list.render();
@@ -339,13 +459,14 @@ test("requesting a debounced activity update immediately cancels old queries and
   f.tick(600);
   list.render();
   finishActivity(f, activity("Old profile result"));
+  assert.equal(list.activities[0][0].body, "Old profile result");
   list.update();
-  f.profiles[0]();
-  assert.equal(list.activities, null);
   f.tick(600);
   list.render();
   finishActivity(f, activity("Current activity"));
+  assert.equal(list.activities[0][0].body, "Current activity");
   f.profiles[1]();
+  f.profiles[0]();
   assert.equal(list.activities[0][0].body, "Current activity");
 });
 

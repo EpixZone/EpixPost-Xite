@@ -42,10 +42,25 @@
       const recent = this.user_list_recent;
       const term = this.search.trim();
       if (term === recent.search) return;
+      if (term && !recent.search) {
+        this.user_list_active.stopWatching();
+        this.user_list_suggested.stopWatching();
+        this.count_query?.cancel();
+        this.count_query = null;
+      }
+      if (!term) this.need_update = true;
       recent.search = term;
       recent.limit = 24;
       recent.need_update = true;
       Page.projector.scheduleRender();
+    }
+
+    stopWatching() {
+      this.user_list_recent.stopWatching();
+      this.user_list_active.stopWatching();
+      this.user_list_suggested.stopWatching();
+      this.count_query?.cancel();
+      this.count_query = null;
     }
 
     updateCount() {
@@ -53,7 +68,7 @@
       // Refresh only on a page update, never on the render the count triggers.
       if (this.count_query) this.count_query.cancel();
       this.count_query = new QueryRows(() => {});
-      this.count_query.run("SELECT COUNT(DISTINCT directory) AS num FROM json WHERE file_name = 'data.json' AND directory LIKE 'data/users/%' AND " + PostRemoval.sqlScope("json.site"), (rows) => {
+      this.count_query.watch("SELECT COUNT(DISTINCT directory) AS num FROM json WHERE file_name = 'data.json' AND directory LIKE 'data/users/%' AND " + PostRemoval.sqlScope("json.site"), null, (rows) => {
         const count = rows[0] && rows[0].num;
         if (!Number.isSafeInteger(count) || count < 0 || count === this.num_users_total) return;
         this.num_users_total = count;
@@ -73,7 +88,7 @@
       }
       if (this.need_update) {
         this.need_update = false;
-        this.updateCount();
+        if (!this.user_list_recent.search) this.updateCount();
         this.user_list_recent.need_update = true;
         this.user_list_active.need_update = true;
         this.user_list_suggested.need_update = true;

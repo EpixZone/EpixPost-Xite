@@ -87,6 +87,13 @@
       return false;
     }
 
+    stopWatching() {
+      this.post_list.stopWatching();
+      this.activity_list.stopWatching();
+      this.new_user_list.stopWatching();
+      this.suggested_user_list.stopWatching();
+    }
+
     render() {
       var key, followed;
       // While the setup card is visible it owns the calls-to-action: hide the
@@ -97,6 +104,7 @@
       // immediately, even while permission or a first download is pending.
       var hubs = Object.keys(Page.merged_sites).filter((address) => PostRemoval.allowed(address));
       if (onboarding && !hubs.length) {
+        this.stopWatching();
         if (!Page.on_loaded.resolved) Page.on_loaded.resolve();
         return h("div#Content.center", [h("div.col-center", [onboarding])]);
       }
@@ -172,7 +180,7 @@
         } else {
           this.activity_list.directories = "all";
         }
-        this.activity_list.update();
+        this.activity_list.need_update = true;
       }
       var feed_hub = this.getFeedHub();
       return h("div#Content.center", [

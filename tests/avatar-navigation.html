@@ -31,6 +31,7 @@ function renderFeed() {
   window.h = maquette.h;
   window.Page = {
     projector: maquette.createProjector(),
+    merged_sites: {},
     user: { likes: { "alice.epix_1": true }, followed_users: {} },
     xid_profiles: { "alice.epix": { avatar: "https://images.invalid/alice.png" } },
     cmd(name, params, callback) {

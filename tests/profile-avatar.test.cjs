@@ -28,6 +28,15 @@ function avatarFixture() {
   return { context, Page, calls, avatar: context.EpixAvatar, advance(ms) { now += ms; } };
 }
 
+test("an existing post card picks up the resolved xID without being rebuilt", () => {
+  const {context, Page} = avatarFixture();
+  const user = new context.window.User({hub: "hub", auth_address: "epix1alice", user_name: "Alice"});
+  assert.equal(user.getDisplayName(), "Alice");
+  Page.xid_profiles.epix1alice = {name: "alice", tld: "epix", bio: "Hello"};
+  assert.equal(user.getDisplayIntro(), "Hello");
+  assert.equal(user.getDisplayName(), "alice.epix");
+});
+
 test("xID profile cards reuse a thumbnail while hub-owned photos keep their own URL", { timeout: 3000 }, async () => {
   const { context, calls } = avatarFixture();
   const user = new context.window.User({ hub: "hub", auth_address: "alice.epix", avatar: "https://images.example/hub.jpg" });
