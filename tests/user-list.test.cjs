@@ -6,7 +6,7 @@ const test = require("node:test");
 
 function fixture({deferProfiles = false} = {}) {
   const queries = [], profiles = [], timers = new Map();
-  let nextId = 0;
+  let nextId = 0, now = 0;
   const context = vm.createContext({
     window: {}, console, LogMixin: {}, Animation: {}, Time: {timestamp: () => 1000000},
     _: value => value, h: (tag, ...children) => ({tag, children}),
@@ -30,6 +30,7 @@ function fixture({deferProfiles = false} = {}) {
   });
   const policy = require("./helpers/removal-fixture.cjs")(context);
   policy.decisions.set("epix1removed", {status: "removed"});
+  const frame = require("./helpers/watch-fixture.cjs")(context, () => now);
   for (const file of ["utils/QueryRows", "utils/ItemList", "UserList", "ContentUsers"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", file + ".js"), "utf8"), context);
     Object.assign(context, context.window);
@@ -43,11 +44,12 @@ function fixture({deferProfiles = false} = {}) {
     const entry = [...timers].find(([, timer]) => timer.delay === delay);
     assert.ok(entry, "Expected a " + delay + "ms timer");
     timers.delete(entry[0]);
+    now += delay;
     entry[1].fn();
   }
   const page = new context.ContentUsers();
   function search(value) { page.handleSearchInput({target: {value}}); return page.render(); }
-  return {context, page, take, tick, queries, profiles, timers, search};
+  return {frame, context, page, take, tick, queries, profiles, timers, search};
 }
 const row = name => ({site: "epix1hub", directory: "data/users/" + name + ".epix"});
 const count = /^SELECT COUNT\(DISTINCT directory\)/, recent = /^SELECT json\.\* FROM json/;
@@ -172,4 +174,34 @@ test("Show more requires an extra row and ignores repeated clicks until the page
   assert.match(next.sql, /LIMIT 49$/);
   next.cb(Array.from({length: 48}, (_, i) => row("user" + i)));
   assert.doesNotMatch(JSON.stringify(f.page.render()), /Show more/);
+});
+
+test("only visible directory lists subscribe, and leaving drops all timers and subscriptions", () => {
+  const f = fixture();
+  f.page.render();
+  assert.equal(f.frame.active, 3);
+  f.take(count).cb([{num: 2}]);
+  f.take(recent).cb([row("alice")]);
+  f.take(/FROM post/).cb([]);
+  f.frame.change(["file_done", "data/users/bob.epix/data.json"]);
+  f.tick(300);
+  f.tick(300);
+  f.tick(300);
+  f.take(recent).cb([row("alice"), row("bob")]);
+  f.take(count).cb([{num: 3}]);
+  assert.equal(f.page.user_list_recent.users.length, 2);
+  assert.equal(f.page.num_users_total, 3);
+  const active = f.take(/FROM post/);
+  f.search("alice");
+  assert.equal(f.frame.active, 0);
+  active.cb([row("stale")]);
+  assert.equal(f.page.user_list_active.users.length, 0);
+  f.tick(200);
+  assert.equal(f.frame.active, 1);
+  f.take(recent).cb([row("alice")]);
+  f.search("");
+  assert.equal(f.frame.active, 3);
+  f.page.stopWatching();
+  assert.equal(f.frame.active, 0);
+  assert.equal(f.timers.size, 0);
 });

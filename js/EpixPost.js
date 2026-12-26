@@ -221,6 +221,7 @@
         return;
       }
       if (this.content) {
+        this.content.stopWatching?.();
         if (this.on_user_info.resolved) this.projector.detach(this.content.render);
         content.need_update = true;
       }
@@ -345,11 +346,7 @@
         // otherwise kept an empty hub list for the life of the page and sat
         // on "Connecting to Epix Post Hub..." through every restart.
         this.log("Websocket reopened, refreshing site info");
-        this.updateSiteInfo(() => {
-          if (this.content) {
-            this.content.update();
-          }
-        });
+        this.refreshHubScope();
         return;
       }
       if (this.content_bootstrap_started) return;
@@ -397,6 +394,18 @@
     sitePermissions() {
       var settings = (this.site_info != null ? this.site_info.settings : void 0) || {};
       return settings.permissions || [];
+    }
+
+    // EpixFrame refreshes all live queries on reconnect and site_done.
+    // Rebuild their SQL only if the list of seeded hubs actually changed.
+    refreshHubScope(force = false) {
+      const scope = () => JSON.stringify(Object.keys(this.merged_sites).sort());
+      const previous = scope();
+      this.updateSiteInfo(() => {
+        if (!this.content) return;
+        if (force || !this.content.stopWatching || previous !== scope()) this.content.update();
+        else this.projector.scheduleRender();
+      });
     }
 
     updateSiteInfo(cb) {
@@ -476,12 +485,10 @@
       if (this.content_hubs.canDownload(address)) this.needSite(address);
     }
 
-    // Stable callback for RateLimit (it dedupes on function identity):
-    // refresh the current content without enter/exit animations.
+    // Hub administration and settings are not watched SQL views. A delayed
+    // notification must not restart a feed opened since the event arrived.
     updateContentNoanim() {
-      if (this.content) {
-        this.content.update("noanim");
-      }
+      if (this.content && !this.content.stopWatching) this.content.update("noanim");
     }
 
     // Ask the wrapper for the Merger permission and pick the feed back up
@@ -1170,7 +1177,9 @@
         sync.dialing = false;
       }
       this.armHubSyncTimer();
-      RateLimit(500, this.updateContentNoanim);
+      // Keep the progress indicator live without cancelling database reads
+      // for each download attempt, failed file or optional image.
+      RateLimit(500, this.projector.scheduleRender);
     }
 
     // The bar has to take itself down when the events stop; one pending
@@ -1249,11 +1258,9 @@
       // A different hub may own the banner, but this hub's newly indexed
       // records still need to reach the feed.
       if (refresh) {
-        this.updateSiteInfo(() => {
-          if (this.content) {
-            this.content.update();
-          }
-        });
+        // An explicit add may already have changed merged_sites during
+        // verification, before we could compare the old and new scopes.
+        this.refreshHubScope(!!entry);
       }
     }
 
@@ -1318,9 +1325,14 @@
           });
         }
       }
+      if (!this.content?.stopWatching && site_info.event?.[0] === "updated" && this.merged_sites[site_info.address]) {
+        RateLimitCb(500, this.updateContentNoanim);
+      }
       if (site_info.event != null ? site_info.event[0] === "file_done" : void 0) {
         var file_name = site_info.event[1];
+        if (typeof file_name !== "string") return;
         ImageDownload.fileDone("merged-EpixPost/" + site_info.address + "/" + file_name);
+        if (!file_name.endsWith(".json")) return;
         if (site_info.auth_address && file_name.indexOf(site_info.auth_address) !== -1 && (Page.user != null ? Page.user.auth_address : void 0) !== site_info.auth_address) {
           this.checkUser(() => {
             this.content.update();
@@ -1332,13 +1344,8 @@
           this.updateSiteInfo(() => {
             this.content.update();
           });
-        } else if (site_info.auth_address && file_name.indexOf(site_info.auth_address) !== -1) {
-          this.content.update();
-        } else if (!file_name.endsWith("content.json")) {
-          // Background sync refresh: no per-row animations (each slide-down
-          // reads as flicker when many files arrive) and a slower cadence
-          // while the initial download is still fetching files.
-          RateLimit(site_info.bad_files > 0 ? 2000 : 500, this.updateContentNoanim);
+        } else if (!this.content?.stopWatching && (site_info.address !== this.address || !file_name.endsWith("content.json"))) {
+          RateLimitCb(500, this.updateContentNoanim);
         }
       }
     }

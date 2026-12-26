@@ -209,7 +209,6 @@
         if (result === "ok") {
           this.drafts.delete(identity);
           if (draft === this.draft) this.close();
-          Page.content.update();
         } else {
           draft.saved = saved;
           draft.error = saved ? _("Saved locally. Retry publishing this post without creating another copy.") :

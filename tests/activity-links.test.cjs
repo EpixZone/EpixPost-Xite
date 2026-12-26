@@ -32,12 +32,13 @@ function fixture() {
       on_loaded: { resolved: true },
     },
   });
+  const frame = require("./helpers/watch-fixture.cjs")(context);
   for (const name of ["utils/Deferred", "utils/ItemList", "utils/QueryRows", "ActivityList", "PostList", "ContentThread"]) {
     require("./helpers/removal-fixture.cjs")(context);
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../js", name + ".js"), "utf8"), context);
     context[name.split("/").pop()] = context.window[name.split("/").pop()];
   }
-  return { context, calls };
+  return { frame, context, calls };
 }
 
 function activity(type = "comment", site = hub, postId = 1) {
@@ -126,8 +127,14 @@ test("thread queries use the linked hub independently of the home feed filter", 
   assert.match(query.params[0], /json\.site = :feed_hub/);
   assert.equal(query.params[1].feed_hub, hub);
   thread.setPost(otherHub, "alice.epix", "1");
+  assert.equal(f.frame.active, 0, "changing a thread retires its previous watch");
   thread.post_list.update();
+  assert.equal(f.frame.active, 1);
   assert.equal(f.calls.shift().params[1].feed_hub, otherHub);
+  query.cb([]);
+  assert.equal(f.calls.length, 0, "a superseded query cannot request comments");
+  thread.stopWatching();
+  assert.equal(f.frame.active, 0);
 });
 
 test("activity queries include a comment id and align the like and follow columns", () => {
