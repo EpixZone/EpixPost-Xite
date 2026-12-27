@@ -15,6 +15,10 @@
       this.need_update = true;
     }
 
+    stopWatching() {
+      this.post_list?.stopWatching();
+    }
+
     getUserDir() {
       var profile, ref, ref1;
       if (this.auth_address === ((ref = Page.site_info) != null ? ref.auth_address : void 0)) {
@@ -40,6 +44,7 @@
       this.post_id = post_id;
       this.focus_uri = focus_uri;
       if (!this.post_list || post_changed) {
+        this.stopWatching();
         this.post_list = new PostList();
         this.post_list.directories = ["data/users/" + this.getUserDir()];
         this.post_list.filter_post_ids = [post_id];
@@ -74,6 +79,7 @@
 
     render() {
       if (this.hub && !PostRemoval.allowed(this.hub)) {
+        this.stopWatching();
         if (!Page.on_loaded.resolved) Page.on_loaded.resolve();
         return h("div#Content.center.content-thread", [PostRemoval.render(this.hub)]);
       }
@@ -96,6 +102,7 @@
         });
       }
       var not_seeded = this.hub && !Page.merged_sites[this.hub];
+      if (not_seeded) this.stopWatching();
       if (!not_seeded && this.post_list.loaded && Page.reply_anchor) Page.positionReply();
       if ((this.post_list.loaded || not_seeded) && !Page.on_loaded.resolved) {
         Page.on_loaded.resolve();

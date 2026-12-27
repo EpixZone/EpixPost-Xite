@@ -137,6 +137,14 @@
       return this.auth_address;
     }
 
+    stopWatching() {
+      this.post_list?.stopWatching();
+      this.activity_list?.stopWatching();
+      this.user_list?.stopWatching();
+      this.stats_query?.cancel();
+      this.profile_query?.cancel();
+    }
+
     setUser(hub, auth_address) {
       var user_dir;
       var changed = this.hub !== hub || this.auth_address !== auth_address;
@@ -146,6 +154,7 @@
       this.log("setUser", this.hub, this.auth_address);
       user_dir = this.getUserDir();
       if (changed || !this.post_list || this.post_list.directories[0] !== "data/users/" + user_dir) {
+        this.stopWatching();
         this.post_list = new PostList();
         this.activity_list = new ActivityList();
         this.user_list = new UserList();
@@ -228,45 +237,34 @@
     }
 
     queryProfileStats() {
-      const user = this.user;
-      var user_dir;
-      Page.cmd("dbQuery", [
-        "SELECT COUNT(*) AS cnt FROM follow WHERE auth_address = :addr", {
-          addr: this.auth_address
-        }
-      ], (res) => {
-        if (user !== this.user) return;
-        var ref;
-        this.follower_count = (res != null ? (ref = res[0]) != null ? ref.cnt : void 0 : void 0) || 0;
-        return Page.projector.scheduleRender();
-      });
-      user_dir = this.getUserDir();
-      Page.cmd("dbQuery", [
-        "SELECT COUNT(*) AS cnt FROM follow LEFT JOIN json USING (json_id) WHERE json.directory = :dir", {
-          dir: "data/users/" + user_dir
-        }
-      ], (res) => {
-        if (user !== this.user) return;
-        var ref;
-        this.following_count = (res != null ? (ref = res[0]) != null ? ref.cnt : void 0 : void 0) || 0;
-        return Page.projector.scheduleRender();
-      });
-      return Page.cmd("dbQuery", [
-        "SELECT COUNT(*) AS cnt FROM post LEFT JOIN json USING (json_id) WHERE json.directory = :dir", {
-          dir: "data/users/" + user_dir
-        }
-      ], (res) => {
-        if (user !== this.user) return;
-        var ref;
-        this.post_count = (res != null ? (ref = res[0]) != null ? ref.cnt : void 0 : void 0) || 0;
-        return Page.projector.scheduleRender();
+      this.stats_query?.cancel();
+      this.stats_query = new QueryRows(() => {});
+      const sources = PostRemoval.sqlScope("json.site");
+      const sql = "SELECT " +
+        "(SELECT COUNT(*) FROM follow JOIN json USING (json_id) WHERE auth_address = :addr AND " + sources + ") AS followers, " +
+        "(SELECT COUNT(*) FROM follow JOIN json USING (json_id) WHERE json.directory = :dir AND " + sources + ") AS following, " +
+        "(SELECT COUNT(*) FROM post JOIN json USING (json_id) WHERE json.directory = :dir AND " + sources + ") AS posts";
+      this.stats_query.watch(sql, {addr: this.auth_address, dir: "data/users/" + this.getUserDir()}, rows => {
+        if (!rows[0]) return;
+        this.follower_count = rows[0].followers;
+        this.following_count = rows[0].following;
+        this.post_count = rows[0].posts;
+        Page.projector.scheduleRender();
       });
     }
 
     render() {
       if (this.hub && !PostRemoval.allowed(this.hub)) {
+        this.stopWatching();
         if (!Page.on_loaded.resolved) Page.on_loaded.resolve();
         return h("div#Content.center.content-profile", [PostRemoval.render(this.hub)]);
+      }
+      if (!Page.merged_sites[this.hub]) {
+        this.stopWatching();
+        this.user.auth_address = this.auth_address;
+        this.user.hub = this.hub;
+        if (!Page.on_loaded.resolved) Page.on_loaded.resolve();
+        return this.renderNotSeeded();
       }
       var hub_address, hub_title, ref, ref1, ref2, user_dir;
       if (this.need_update) {
@@ -290,18 +288,26 @@
         this.user.auth_address = this.auth_address;
         this.user.hub = this.hub;
         const user = this.user;
-        user.get(this.hub, this.auth_address, (res) => {
-          if (user !== this.user) return;
-          if (!res && !user.row) user.row = {auth_address: this.auth_address, hub: this.hub};
+        this.profile_query?.cancel();
+        this.profile_query = user.watchProfile(this.hub, this.auth_address, () => {
+          if (!this.post_list.query_rows) this.post_list.need_update = true;
+          if (!this.activity_list.query_rows) this.activity_list.need_update = true;
+          if (this.followed_profile_id !== user.row?.json_id) {
+            this.followed_profile_id = user.row?.json_id;
+            this.user_list.need_update = true;
+          }
           this.owned = !!Page.user?.hub && user.auth_address === Page.user.auth_address;
           if (this.owned && !this.post_create) this.post_create = new PostCreate();
           this.resolveAndFinish();
+          Page.projector.scheduleRender();
         });
       }
       if (!this.hasUserIdentity() && !this.loaded) return h("div#Content.center.content-profile");
-      if (!Page.merged_sites[this.hub] || !this.hasUserIdentity()) {
+      if (!this.hasUserIdentity()) {
+        this.post_list.stopWatching();
+        this.user_list.stopWatching();
+        this.activity_list.stopWatching();
         if (!Page.on_loaded.resolved) Page.on_loaded.resolve();
-        if (!Page.merged_sites[this.hub]) return this.renderNotSeeded();
         return h("div#Content.center.content-profile", [h("div.user-notfound", _("User not found or muted"))]);
       }
       if (this.post_list.loaded && !Page.on_loaded.resolved) {

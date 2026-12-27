@@ -44,9 +44,10 @@
     }
 
     getDisplayName() {
-      var ref, ref1, ref2;
-      if ((ref = this.xid_profile) != null ? ref.name : void 0) {
-        return this.xid_profile.name + "." + this.xid_profile.tld;
+      var ref1, ref2;
+      const profile = this.xid_profile || Page.xid_profiles?.[this.auth_address];
+      if (profile?.name) {
+        return profile.name + "." + profile.tld;
       }
       if (this.auth_address && this.auth_address.indexOf(".") > 0) {
         return this.auth_address;
@@ -69,14 +70,8 @@
     }
 
     getDisplayIntro() {
-      var ref, ref1;
-      if ((ref = this.xid_profile) != null ? ref.bio : void 0) {
-        return this.xid_profile.bio;
-      }
-      if ((ref1 = this.row) != null ? ref1.intro : void 0) {
-        return this.row.intro;
-      }
-      return "";
+      const profile = this.xid_profile || Page.xid_profiles?.[this.auth_address];
+      return profile?.bio || this.row?.intro || "";
     }
 
     // Short second line under the display name: the cert id, or a truncated
@@ -105,51 +100,26 @@
       return this.auth_address;
     }
 
-    get(site, auth_address, cb) {
-      var params, user_dir;
-      if (cb == null) {
-        cb = null;
-      }
-      user_dir = this.getDirectory();
-      params = {
-        site: site,
-        directory: "data/users/" + user_dir
+    watchProfile(site, auth_address, cb) {
+      const params = {
+        site,
+        directory: "data/users/" + this.getDirectory(),
+        legacy: "data/users/" + auth_address
       };
-      return Page.cmd("dbQuery", ["SELECT * FROM json WHERE site = :site AND directory = :directory ORDER BY file_name = 'data.json' DESC LIMIT 1", params], (res) => {
-        var params2, row;
-        row = Array.isArray(res) && res[0];
+      const query = new QueryRows(() => { if (!this.row) cb(false); });
+      // Prefer the named directory, falling back to old address-based profiles.
+      query.watch("SELECT * FROM json WHERE site = :site AND (directory = :directory OR directory = :legacy) " +
+        "ORDER BY directory = :directory DESC, file_name = 'data.json' DESC LIMIT 1", params, rows => {
+        const row = rows[0];
         if (row) {
-          if (row.user_name === "") {
-            row.user_name = row.cert_user_id;
-          }
+          if (row.user_name === "") row.user_name = row.cert_user_id;
           row.auth_address = auth_address;
           row.hub = row.hub || site;
-          this.setRow(row);
-          return typeof cb === "function" ? cb(row) : void 0;
-        } else if (user_dir !== auth_address) {
-          params2 = {
-            site: site,
-            directory: "data/users/" + auth_address
-          };
-          return Page.cmd("dbQuery", ["SELECT * FROM json WHERE site = :site AND directory = :directory ORDER BY file_name = 'data.json' DESC LIMIT 1", params2], (res2) => {
-            var row2;
-            row2 = Array.isArray(res2) && res2[0];
-            if (row2) {
-              if (row2.user_name === "") {
-                row2.user_name = row2.cert_user_id;
-              }
-              row2.auth_address = auth_address;
-              row2.hub = row2.hub || site;
-              this.setRow(row2);
-              return typeof cb === "function" ? cb(row2) : void 0;
-            } else {
-              return cb(false);
-            }
-          });
-        } else {
-          return cb(false);
         }
-      });
+        this.setRow(row || {auth_address, hub: site});
+        cb(row);
+      }, {hub: site});
+      return query;
     }
 
     updateInfo(cb) {
@@ -351,7 +321,6 @@
           if (after_publish) after_publish(res_write);
           return;
         }
-        Page.content.update();
         if (isCurrent && !isCurrent()) {
           if (after_publish) after_publish(false, true);
           return;
@@ -514,9 +483,9 @@
           "inner_path": inner_path
         }, (res_sign) => {
           if (isCurrent && !isCurrent()) return;
-          // A write may temporarily disappear from the signed index until publication.
-          // Refresh now so the writing page reads the accepted profile and feed.
-          Page.content.update();
+          // Following or liking changes which records the feed queries.
+          // Other watched views pick up the signed rows from EpixFrame.
+          if (Page.content === Page.content_feed || !Page.content.stopWatching) Page.content.update();
           this.log("Save result", res_write, res_sign);
           if (typeof cb_published === "function") {
             cb_published(res_sign);
@@ -568,7 +537,6 @@
       return this.writeRecords(target, [record], (res_write) => {
         if (typeof cb === "function") cb(res_write, record);
         if (res_write !== "ok") return;
-        Page.content.update();
         return this.publishRecords(target, res_pub => {
           this.log("saveComment", res_write, res_pub);
           if (typeof cb_published === "function") {
@@ -719,7 +687,6 @@
             }
             if (liked) this.comment_likes[comment_uri] = true;
             else delete this.comment_likes[comment_uri];
-            Page.content.update();
             if (cb) cb(true);
             return this.publishRecords(target, result => {
               if (cb_published) cb_published(result);
@@ -761,7 +728,6 @@
               return this.writeRecords(target, signed, result => {
                 if (!current()) return;
                 if (result !== "ok") return done(result);
-                Page.content.update();
                 return this.publishRecords(target, done);
               });
             }

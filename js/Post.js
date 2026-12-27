@@ -331,7 +331,9 @@
         Page.projector.scheduleRender();
         return;
       }
-      Page.updateContentNoanim();
+      const list = Page.content?.post_list;
+      if (list?.item_list !== this.item_list) return;
+      list.query_rows?.refresh();
       this.schedulePendingPoll(waited < 30 ? 3000 : 10000);
     }
 
