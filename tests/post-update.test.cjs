@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const signedRecord = require("./helpers/signed-record.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -415,16 +416,17 @@ test("editing an xID reply uses the post's hub and preserves its parent", () => 
   item.render();
   const editable = item.editable_comments["alice.epix_2"];
   assert.ok(editable);
-  user.getComments = (site, cb) => {
-    assert.equal(site, "epix1hub");
+  user.readRecords = (target, cb) => {
+    assert.equal(target.hub, "epix1hub");
     cb({ post: [{ ...item.row.comments[1], nonce: "original", post_uri: "bob_1", clock: 1 }] });
   };
   f.context.Page.cmd = (command, params, cb) => {
     assert.equal(command, "recordSign");
-    cb(params[0]);
+    assert.deepEqual(Array.from(params.slice(1)), ["data/users/alice.epix/comments.json", "epix1hub"]);
+    cb(signedRecord(params, "alice"));
   };
-  user.saveComment = (record, site, cb) => {
-    assert.deepEqual([site, record.reply_to, record.post_uri, record.body], ["epix1hub", "bob_1", "bob_1", "Edited"]);
+  user.saveComment = (record, target, cb) => {
+    assert.deepEqual([target.hub, record.reply_to, record.post_uri, record.body], ["epix1hub", "bob_1", "bob_1", "Edited"]);
     cb("ok");
   };
   let saved;
@@ -436,12 +438,13 @@ test("an empty keyboard shortcut or a failed reply never publishes or follows th
   const f = fixture();
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/User.js"), "utf8"), f.context);
   const user = f.context.Page.user = new f.context.window.User({ auth_address: "alice", hub: "epix1hub" });
+  f.context.Page.site_info = {auth_address: "alice"};
   user.randNonce = () => "nonce";
   f.context.Text.fileEncode = JSON.stringify;
   const calls = [];
   f.context.Page.cmd = (name, args, cb) => {
     calls.push(name);
-    if (name === "recordSign") cb(args[0]);
+    if (name === "recordSign") cb(signedRecord(args, "alice"));
     if (name === "fileWrite") cb({ error: "Write failed" });
   };
   const item = post(f);

@@ -272,3 +272,16 @@ test('policy refresh re-scopes persisted feeds when the removed hub was the only
   pendingRead(stored);
   assert.doesNotMatch(stored['Post follow'][0], new RegExp(HUB), 'an anonymous save must not cancel a pending policy refresh');
 });
+
+test('removed hubs cannot request a record signature through either argument form', () => {
+  const {Page, block, calls} = fixture();
+  block();
+  const inner_path = 'data/users/alice.epix/posts.json';
+  for (const params of [[{}, inner_path, HUB], {record: {}, inner_path, address: HUB}]) {
+    let result;
+    Page.cmd('recordSign', params, response => result = response);
+    assert.equal(result.removal_status, 'removed');
+    assert.doesNotMatch(JSON.stringify(result), new RegExp(HUB));
+  }
+  assert.equal(calls.some(call => call.command === 'recordSign'), false);
+});

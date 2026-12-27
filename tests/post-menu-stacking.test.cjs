@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const signedRecord = require("./helpers/signed-record.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -62,6 +63,7 @@ function editFixture() {
   const f = fixture();
   const page = f.context.Page;
   const calls = [];
+  page.site_info = {auth_address: "alice"};
   page.user = new f.context.User({hub: "home", auth_address: "alice"});
   page.content = { update() {} };
   const post = f.makePost(1);
@@ -82,7 +84,8 @@ function editFixture() {
 
 test("a locally saved edit renders through stale reads until the index reaches its clock", () => {
   const {post, sign, take, calls, makePost} = editFixture();
-  const record = {...sign.args[0], sign: "signed"};
+  assert.deepEqual(Array.from(sign.args.slice(1)), ["data/users/alice/posts.json", "hub"]);
+  const record = signedRecord(sign.args, "alice");
   assert.equal(record.supersedes, 10);
   sign.cb(record);
   const write = take("fileWrite");
@@ -114,7 +117,7 @@ for (const failure of ["recordSign", "fileWrite"]) {
     const {post, sign, take, calls} = editFixture();
     let failed = sign;
     if (failure === "fileWrite") {
-      sign.cb(sign.args[0]);
+      sign.cb(signedRecord(sign.args, "alice"));
       failed = take("fileWrite");
     }
     failed.cb({error: "denied"});
