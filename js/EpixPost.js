@@ -38,6 +38,7 @@
       this.merged_sites_retry = null;  // Backoff (ms) while the node cannot list them yet
       this.merged_sites_loaded = false;
       this.site_info_generation = 0;
+      this.initial_site_reads_done = false;
       this.site_info_callbacks = [];
       this.first_hub_checked = false;
       // Live download of a hub we merged: see noteHubProgress. Cleared by
@@ -404,6 +405,31 @@
       });
     }
 
+    // The startup overlay waits for both reads. A wrapper can lose just
+    // one reply without reporting a disconnect. Retry only that read, with
+    // a bound on attempts, and never replay a grant, download or write.
+    readSiteInfo(command, params, generation, cb) {
+      if (this.initial_site_reads_done) return this.cmd(command, params, cb);
+      let attempt = 0, answered = false;
+      const current = id => !answered && id === attempt && generation === this.site_info_generation;
+      const send = () => {
+        const id = ++attempt;
+        const timer = setTimeout(() => {
+          if (!current(id) || this._socketClosed === true) return;
+          if (id < 3) return send();
+          const retry = document.getElementById("loading-retry");
+          if (retry && !this.on_loaded.resolved) retry.hidden = false;
+        }, 4000 * id);
+        this.cmd(command, params, result => {
+          if (!current(id)) return;
+          answered = true;
+          clearTimeout(timer);
+          cb(result);
+        });
+      };
+      send();
+    }
+
     updateSiteInfo(cb) {
       // A grant, reconnect or new hub can supersede a pending refresh. Keep
       // the callers, but never let an older empty list replace a newer one.
@@ -418,7 +444,7 @@
       // reconcile attempts that were already accepted when we asked.
       const pending = Array.from(this.hub_adds?.values() || []).filter(entry => entry.state === "downloading")
         .map(entry => [entry, entry.verify_id]);
-      this.cmd("mergerSiteList", true, (sites) => {
+      this.readSiteInfo("mergerSiteList", true, generation, (sites) => {
         info.then(() => {
           if (generation !== this.site_info_generation) return;
           var permitted = this.sitePermissions().includes("Merger:EpixPost");
@@ -429,6 +455,7 @@
             this.merged_sites_timer = setTimeout(() => this.updateSiteInfo(), this.merged_sites_retry);
             return;
           }
+          this.initial_site_reads_done = true;
           this.merged_sites_retry = null;
           this.merged_sites = permitted ? sites : {};
           this.merged_sites_loaded = permitted;
@@ -450,7 +477,7 @@
           callbacks.forEach((callback) => callback(permitted));
         });
       });
-      this.cmd("siteInfo", {}, (site_info) => {
+      this.readSiteInfo("siteInfo", {}, generation, (site_info) => {
         // Do not restore a previous account after a pushed certificate change.
         if (generation === this.site_info_generation && identity_generation === this.user_identity_generation
             && site_info && site_info.address && !site_info.error) {

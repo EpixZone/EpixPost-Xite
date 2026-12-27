@@ -108,6 +108,48 @@ function page() {
     rateLimit: base.RateLimit, advance: (ms) => { now += ms; } };
 }
 
+for (const missing of ["siteInfo", "mergerSiteList"]) {
+  test("startup retries only the missing " + missing + " and ignores its late reply", () => {
+    const {Page, calls, timers, answer, siteInfo} = page();
+    let completed = 0;
+    Page.updateSiteInfo(() => completed++);
+    const pending = calls.find(c => c.cmd === missing);
+    const results = {siteInfo:siteInfo(), mergerSiteList:{[HUB]:{address:HUB}}};
+    const other = missing === "siteInfo" ? "mergerSiteList" : "siteInfo";
+    answer(other, results[other]);
+    assert.equal(completed, 0);
+    for (const timer of timers.filter(t => t.delay === 4000)) timer.fn();
+    assert.equal(calls.filter(c => c.cmd === other).length, 1);
+    const attempts = calls.filter(c => c.cmd === missing);
+    assert.equal(attempts.length, 2);
+    pending.cb(missing === "siteInfo" ? {...siteInfo(), address:"old"} : {});
+    assert.equal(completed, 0);
+    attempts[1].cb(results[missing]);
+    assert.equal(completed, 1);
+    assert.equal(Page.address, "epix1p0st");
+    assert.equal(Page.merged_sites[HUB].address, HUB);
+    assert.equal(calls.some(c => c.cmd === "mergerSiteAdd"), false);
+  });
+}
+
+test("startup read retries stop after two retries, on disconnect, or on a newer refresh", () => {
+  for (const scenario of ["missing", "offline", "replaced"]) {
+    const {Page, calls, timers} = page();
+    Page.updateSiteInfo();
+    const initial = timers.filter(t => t.delay === 4000);
+    if (scenario === "offline") Page._socketClosed = true;
+    if (scenario === "replaced") Page.updateSiteInfo();
+    for (const timer of initial) timer.fn();
+    for (const delay of [8000, 12000]) {
+      for (const timer of timers.filter(t => t.delay === delay)) timer.fn();
+    }
+    const expected = {missing:3, offline:1, replaced:2}[scenario];
+    for (const cmd of ["siteInfo", "mergerSiteList"]) {
+      assert.equal(calls.filter(c => c.cmd === cmd).length, expected, scenario);
+    }
+  }
+});
+
 test("a hub list the node could not answer yet is retried, not stored", () => {
   const { Page, calls, timers, answer, siteInfo } = page();
   Page.updateSiteInfo();
