@@ -49,12 +49,8 @@
       // fresh hub's peers over Tor is routinely 30-60s of dead air; with only
       // the short idle the bar flapped on and off through every pass.
       this.HUB_SYNC_WAIT = 120000;
-      // A hub we asked the node to add stays "downloading" until the node
-      // says the add is over (a `site_done` event), not until its events go
-      // quiet. A real download's own gaps - a slow file mid-clone, the dial
-      // before the user-content pass - run longer than any sane idle timeout,
-      // and dropping the bar in one of those gaps showed an empty feed that
-      // looked finished. This cap only guards against a lost signal.
+      // A hub add can be quiet for minutes. Check the local clone result
+      // during those gaps and keep a hard deadline for an unavailable hub.
       this.HUB_SYNC_MAX = 900000;
       this.hub_adds = new Map();
       this.hub_downloads = new Map();
@@ -418,6 +414,10 @@
       this.merged_sites_loaded = false;
       if (this.merged_sites_timer) clearTimeout(this.merged_sites_timer);
       var info = new Deferred();
+      // A reconnect can skip the event ending a first-hub download. Only
+      // reconcile attempts that were already accepted when we asked.
+      const pending = Array.from(this.hub_adds?.values() || []).filter(entry => entry.state === "downloading")
+        .map(entry => [entry, entry.verify_id]);
       this.cmd("mergerSiteList", true, (sites) => {
         info.then(() => {
           if (generation !== this.site_info_generation) return;
@@ -432,6 +432,11 @@
           this.merged_sites_retry = null;
           this.merged_sites = permitted ? sites : {};
           this.merged_sites_loaded = permitted;
+          for (const [entry, verification] of pending) {
+            if (entry.verify_id === verification && this.hasCompletedHub(this.merged_sites[entry.address])) {
+              this.finishHubDownload(entry, "ready", null, false);
+            }
+          }
           this.maybeDownloadFirstHub();
           if (this.shell && typeof this.shell.refreshRemovalFeeds === "function") this.shell.refreshRemovalFeeds();
           // The feed may have queried before this list arrived, with an empty
@@ -650,6 +655,7 @@
             this.answerHubDownload(entry, result);
             this.projector.scheduleRender();
             if (entry.completion_seen) this.verifyHubDownload(entry);
+            else this.scheduleHubVerification(entry, entry.clone_complete ? 1000 : this.HUB_SYNC_IDLE);
           }
         });
       });
@@ -701,24 +707,43 @@
       return this.cmd("mergerSiteAdd", address, cb);
     }
 
+    // A partial clone can have a manifest and no current tasks. After a
+    // restart only the persisted download timestamp survives.
+    hasCompletedHub(site) {
+      return this.isHubReady(site) && (site.clone_status?.state === "complete" ||
+        (site.clone_status == null && Number(site.settings?.downloaded) > 0));
+    }
+
+    scheduleHubVerification(entry, delay = this.HUB_SYNC_IDLE) {
+      clearTimeout(entry.verify_timer);
+      entry.verify_timer = setTimeout(() => this.verifyHubDownload(entry), delay);
+    }
+
     // site_done means the node stopped trying, including failure. Inspect its
     // current content and outstanding file work before declaring a hub ready.
     verifyHubDownload(entry) {
-      if (this.hub_adds.get(entry.address) !== entry || !this.isHubDownloadActive(entry)) return;
+      if (this.hub_adds.get(entry.address) !== entry || entry.state !== "downloading") return;
+      // The completion event or its verification reply can be lost during
+      // reconnect. Repeat only the local read, never the add itself.
+      this.scheduleHubVerification(entry);
+      if (this._socketClosed === true) return;
       var verification = ++entry.verify_id;
       this.cmd("mergerSiteList", true, (sites) => {
         if (this.hub_adds.get(entry.address) !== entry || !this.isHubDownloadActive(entry) || entry.verify_id !== verification) return;
+        if (!entry.completion_seen && !this.hasCompletedHub(sites?.[entry.address])) return;
         if (!sites || typeof sites !== "object" || Array.isArray(sites) || sites.error) {
           this.finishHubDownload(entry, "error", _("Could not check the hub download. Retry when the node is connected."));
           return;
         }
         this.merged_sites = sites;
         var site = sites[entry.address];
-        if (this.isHubReady(site)) {
+        // After site_done a failed attempt may retain its last progress
+        // counters. Those tasks will not drain until a new attempt starts.
+        const stopped = ["waiting", "paused"].includes(site?.clone_status?.state);
+        if (!stopped && this.isHubReady(site)) {
           this.finishHubDownload(entry, "ready");
-        } else if (site && Number(site.tasks || 0) > 0) {
-          clearTimeout(entry.verify_timer);
-          entry.verify_timer = setTimeout(() => this.verifyHubDownload(entry), 1000);
+        } else if (!stopped && site && Number(site.tasks || 0) > 0) {
+          this.scheduleHubVerification(entry, 1000);
         } else {
           this.finishHubDownload(entry, "unavailable", _("A complete copy of this hub was not available. You can retry or report it as unavailable."));
         }
@@ -1115,10 +1140,17 @@
       var kind = site_info.event[0];
       var is_file = kind === "file_done" || kind === "file_added" || kind === "file_failed";
       var sync = this.hub_sync;
-      // The node finished adding this hub (success or failure). That is the
-      // only trustworthy "done" - take the bar down now and pick up whatever
-      // landed, instead of waiting out an idle timer.
       var entry = this.hub_adds.get(site_info.address);
+      // clone_status precedes the merger DB rebuild. Give site_done the
+      // first chance to trigger verification, even with stale task counts.
+      if (kind === "clone_status" && site_info.event[1] === "complete") {
+        if (!entry) this.endHubSync(site_info.address, false);
+        else if (!entry.clone_complete && !entry.completion_seen) {
+          entry.clone_complete = true;
+          if (entry.state === "downloading") this.scheduleHubVerification(entry, 1000);
+        }
+        return;
+      }
       if (kind === "site_done") {
         if (entry && this.isHubDownloadActive(entry)) {
           entry.completion_seen = true;
@@ -1126,6 +1158,12 @@
         } else if (!entry) {
           this.endHubSync(site_info.address);
         }
+        return;
+      }
+      // Routine file updates to an installed hub are not a new download.
+      if (!entry && (site_info.clone_status?.state === "complete" ||
+          (!site_info.clone_status && this.hasCompletedHub(this.merged_sites[site_info.address])))) {
+        if (sync?.address === site_info.address) this.endHubSync(site_info.address, false);
         return;
       }
       // Late traffic from a finished or timed-out attempt must not restart
@@ -1191,8 +1229,8 @@
       }
       var sync = this.hub_sync;
       var delay = this.hubSyncWindow();
-      // An add we started ends on the node's signal, so the only timer worth
-      // holding is the one that clears the bar if that signal never comes.
+      // Verification has its own timer. Keep the banner until it finishes
+      // or the overall download deadline expires.
       if (sync && sync.adding) {
         delay = Math.max(0, sync.started + this.HUB_SYNC_MAX - Date.now());
       }
@@ -1265,10 +1303,8 @@
       }
     }
 
-    // Whether a hub download is still live. While the node is adding the hub
-    // it is live by definition - the node closes it with `site_done`. Only a
-    // sync we did not start (or one whose signal never arrived, past the cap)
-    // falls back to inferring it from event silence.
+    // An explicit add stays active until verification or timeout. Only
+    // passive file traffic needs the idle window.
     hubSyncActive() {
       var sync = this.hub_sync;
       if (!sync) {

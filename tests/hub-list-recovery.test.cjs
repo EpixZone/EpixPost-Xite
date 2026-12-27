@@ -619,3 +619,19 @@ test("a burst of new hub files only requests one list while the refresh is pendi
   assert.ok(Page.merged_sites[HUB]);
   assert.equal(updates, 1);
 });
+
+test("the reconnect snapshot clears a missed first download completion after a node restart", () => {
+  const {Page, answer, siteInfo} = page();
+  Page.content_started = true;
+  Page.site_info = siteInfo();
+  Page.address = Page.site_info.address;
+  Page.needSite(HUB);
+  answer("mergerSiteAdd", "ok");
+  assert.equal(Page.hubSyncActive(), true);
+  Page.onOpenWebsocket();
+  answer("siteInfo", siteInfo());
+  answer("mergerSiteList", {[HUB]: {content: {merged_type: "EpixPost"}, settings: {downloaded: 123},
+    clone_status: null, tasks: 0, bad_files: 0}});
+  assert.equal(Page.getHubDownload(HUB).state, "ready");
+  assert.equal(Page.hubSyncActive(), false);
+});

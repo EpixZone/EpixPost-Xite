@@ -131,12 +131,12 @@ function wrapper() {
   frame.src = "/index.html?wrapper_nonce=fixture";
   document.body.append(frame);
 }
-async function open(browser, name, width) {
+async function open(browser, name, width, fresh = false) {
   const page = await browser.newPage({ viewport: { width, height: 910 } });
   const c = {
     page,
     name,
-    sites: new Set([source]),
+    sites: new Set(fresh ? [] : [source]),
     files: new Map(),
     storage: null,
     calls: [],
@@ -151,7 +151,7 @@ async function open(browser, name, width) {
       if (key.startsWith(site + "/")) files.set(key, structuredClone(value));
   };
   c.sync = sync;
-  sync(source);
+  if (!fresh) sync(source);
   c.push = async (address, file) => {
     if (c.slowProfiles) await c.f.evaluate(() => window.dispatchEvent(new Event("scroll")));
     await page.evaluate(
@@ -189,6 +189,7 @@ async function open(browser, name, width) {
           address,
           privatekey: owned.has(address),
           settings: { own: owned.has(address) },
+          clone_status: { state: "complete" },
           content: files.get(address + "/content.json"),
           peers: 3,
           tasks: 0,
@@ -250,6 +251,7 @@ async function open(browser, name, width) {
         return { address: target };
       }
       case "mergerSiteAdd": {
+        if (fresh && p === source && !sites.has(source)) return "ok";
         assert.equal(p, target);
         assert.ok(network.has(p + "/content.json"));
         assert.ok(network.has(p + "/data/users/content.json"));
@@ -357,6 +359,18 @@ async function open(browser, name, width) {
     await page.goto(origin);
     c.f = page.frames()[1];
     await c.f.waitForSelector("body.loaded");
+    if (fresh && !sites.has(source)) {
+      // The node completed the first download but the merger missed site_done.
+      await c.f.locator(".hub-sync").waitFor();
+      sync(source);
+      sites.add(source);
+      await page.evaluate(address => window.send({cmd: "setSiteInfo", params: {
+        address, event: ["clone_status", "complete"], tasks: 3
+      }}), source);
+      await c.f.locator(".hub-sync").waitFor({state: "detached"});
+      assert.equal(await c.f.evaluate(address => Page.canJoinHub(address), source), true);
+      console.log("Passed first hub completion without site_done or a reload");
+    }
     await c.f.waitForFunction(
       () => Page.user?.hub && Page.merged_sites_loaded && PostRemoval.allowed(Page.user.hub),
     );
@@ -401,7 +415,7 @@ async function expectLive(reader, publish, item) {
 }
 async function run(browser) {
   const a = await open(browser, "alice", 1280),
-    b = await open(browser, "bob", 390);
+    b = await open(browser, "bob", 390, true);
   await nav(a, "Hubs");
   await a.f.locator(".button-create-hub").click();
   await a.f.locator(".hub-create-name").fill("Aspen Trail Club");
@@ -425,7 +439,7 @@ async function run(browser) {
   await hubCard(b).getByText("Join", { exact: true }).click();
   await hubCard(b).locator(".badge-joined").waitFor();
   assert.equal(await b.f.evaluate(() => Page.user.hub), source);
-  assert.equal(b.calls.filter((cmd) => cmd === "mergerSiteAdd").length, 1);
+  assert.equal(b.calls.filter((cmd) => cmd === "mergerSiteAdd").length, 2);
   console.log("Passed — Bob discovered, downloaded and joined it while keeping his default hub");
   await nav(b, "Home");
   await b.f.getByText("Upper loop is clear", { exact: true }).first().waitFor();
