@@ -242,6 +242,7 @@
         hub, innerPath: inner + "/" + file,
         file: base + "/" + file, manifest: base + "/content.json",
         signer: Page.site_info?.auth_address, generation: Page.user_identity_generation,
+        cert: Page.site_info?.cert_user_id, directory: Page.site_info?.xid_directory,
         hybrid: Page.server_info?.hybrid_record_signing === true || !!root?.epix_record_keys
       };
     }
@@ -251,6 +252,9 @@
       return target.hub && (!canonical || canonical === target.hub) &&
         target.signer && target.signer === Page.site_info?.auth_address &&
         target.generation === Page.user_identity_generation &&
+        target.cert === Page.site_info?.cert_user_id && target.directory === Page.site_info?.xid_directory &&
+        (!target.linkedEdit || (Page.server_info?.xid_record_edits === true &&
+          Page.merged_sites?.[target.hub]?.content?.merged_type === "EpixPost")) &&
         target.manifest === this.getPath(target.hub) + "/content.json";
     }
 
@@ -297,6 +301,9 @@
       if (!this.recordCurrent(target)) return cb({error: _("The account changed before saving.")});
       const container = {record_format: "epix-orset-1", post: records};
       return Page.cmd("fileWrite", [target.file, Text.fileEncode(container)], result => {
+        if (result === "ok" && !this.recordCurrent(target)) {
+          return cb({error: _("The account or hub changed after writing. Check the record before retrying.")});
+        }
         if (/max_size/.test(result?.error || "")) {
           Page.cmd("wrapperNotification", ["error", _("This collection reached its size limit. Contact the hub owner.")]);
         }
@@ -339,51 +346,102 @@
       });
     }
 
-    // Build + sign a NEW version of an existing post (an edit or a tombstone)
-    // and save it. The immutable post_id/nonce/date_added carry over; clock and
-    // supersedes are derived from what is on disk so the merge orders it after
-    // every version this device has seen.
+    editAnchor(versions, latest) {
+      const ordinary = versions.filter(r => r.xid_edit_of === undefined);
+      const linked = latest.xid_edit_of !== undefined;
+      const anchor = linked ? ordinary.find(r => r.sign === latest.xid_edit_of) : latest;
+      if (!anchor) return null;
+      const authors = new Set(ordinary.map(r => r.author));
+      if (authors.size === 1) return anchor;
+
+      // Old clients could store an unmarked edit from a second signer that
+      // the node ignored. Match EpixNet's derive_post_id to find the creator.
+      // A legacy integer ID with conflicting authors has no safe fallback.
+      const owners = [...authors].filter(author => {
+        const digest = window.RemovalRegistry.sha256(author + ":" + anchor.nonce + ":" + anchor.date_added);
+        return Number(BigInt("0x" + digest.slice(0, 16)) >> 11n) === anchor.post_id;
+      });
+      if (owners.length !== 1 || (linked && anchor.author !== owners[0])) return null;
+      return ordinary.find(r => r.author === owners[0]);
+    }
+
+    // The CRDT contains every version, including edits from other devices.
+    // Keep the original creator's signed record as the anchor. A later edit
+    // by the creator uses the ordinary signature and supersedes all versions.
+    signEdit(target, records, matches, changes, cb) {
+      const invalid = {error: _("Could not identify the original record. Sync this hub and try again.")};
+      const deleted = {error: _("This record was deleted. Sync this hub to refresh the thread.")};
+      const candidates = records.filter(matches);
+      if (!candidates.length) return cb(invalid);
+      const versions = candidates.filter(r => r.deleted !== true);
+      if (!versions.length) return cb(deleted);
+      const latest = versions.reduce((a, b) => b.clock > a.clock ||
+        (b.clock === a.clock && b.sign > a.sign) ? b : a);
+      const anchor = this.editAnchor(versions, latest);
+      const keys = ["post_id", "nonce", "date_added", "comment_id", "post_uri", "reply_to"];
+      // comment_id is an app timestamp. Two devices can generate the same
+      // one for different comments. Never pick one just by its higher clock.
+      if (!anchor?.sign || !anchor.author || anchor.key !== undefined ||
+          !Number.isSafeInteger(anchor.post_id) || !anchor.nonce || !Number.isSafeInteger(latest.clock) ||
+          (changes.post_uri !== undefined && changes.post_uri !== anchor.post_uri) ||
+          versions.some(r => keys.some(key => r[key] !== anchor[key]))) return cb(invalid);
+
+      // EpixNet applies tombstones by post_id, even for comments. A moderator
+      // may target another author's copy of this ID. That tombstone cannot
+      // delete this creator's version or advance its edit clock.
+      if (records.some(r => r?.deleted === true && r.post_id === anchor.post_id &&
+          (typeof r.target_author !== "string" || r.target_author === anchor.author))) return cb(deleted);
+
+      const record = {
+        post_id: anchor.post_id, nonce: anchor.nonce, date_added: anchor.date_added,
+        clock: Math.max(latest.clock + 1, Date.now()), supersedes: latest.clock,
+        deleted: changes.deleted === true, body: changes.deleted ? "" : changes.body ?? latest.body
+      };
+      if (anchor.comment_id !== undefined) {
+        record.comment_id = anchor.comment_id;
+        record.post_uri = anchor.post_uri;
+        if (anchor.reply_to !== undefined) record.reply_to = anchor.reply_to;
+      } else if (!record.deleted) {
+        record.date_edited = Time.timestamp();
+      }
+      if (!record.deleted && anchor.meta !== undefined) record.meta = anchor.meta;
+
+      const sign = () => this.signRecord(target, record, signed => {
+        if (signed.error) return cb(signed);
+        // Check the returned link too. An older node silently dropping it
+        // would leave an edit that looked saved but never won the merge.
+        if (signed.xid_edit_of !== record.xid_edit_of ||
+            Object.keys(record).some(key => signed[key] !== record[key])) {
+          return cb({error: _("The signed edit did not match this record. Update EpixNet and try again.")});
+        }
+        return cb(signed);
+      }, versions.find(r => r.epix_record_proof));
+      if (anchor.author === target.signer) return sign();
+      if (Page.server_info?.xid_record_edits !== true) {
+        return cb({error: _("Update EpixNet to edit from another linked device, or use the original device.")});
+      }
+      const root = Page.merged_sites?.[target.hub]?.content;
+      const requiresContext = root?.epix_record_keys !== undefined || root?.record_context === "required";
+      if (typeof anchor.sign !== "string" ||
+          (anchor.ctx === undefined ? requiresContext : anchor.ctx !== target.hub + "/" + target.innerPath)) return cb(invalid);
+      target.linkedEdit = true;
+      record.xid_edit_of = anchor.sign;
+      return window.HubCommunity.verifyEditSigners(target, () => this.recordCurrent(target), anchor.author,
+        error => error ? cb(error) : sign());
+    }
+
     editPost(post_id, changes, cb, site = this.hub) {
       const target = this.recordTarget(site, "posts.json");
-      return this.readRecords(target, (container) => {
-        var maxClock = 0, orig = null;
-        container.post.forEach((r) => {
-          if (r.post_id === post_id) {
-            if (r.clock > maxClock) {
-              maxClock = r.clock;
-            }
-            if (!orig || (r.clock || 0) >= (orig.clock || 0)) {
-              orig = r;
-            }
-          }
-        });
-        if (!orig) {
-          if (cb) cb({ error: _("Could not find this post on its hub.") });
-          return;
-        }
-        var record = {
-          "post_id": post_id,
-          "nonce": orig.nonce || this.randNonce(),
-          "clock": Math.max(maxClock + 1, Date.now()),
-          "supersedes": maxClock,
-          "deleted": changes.deleted === true,
-          "body": changes.deleted ? "" : (changes.body != null ? changes.body : orig.body),
-          "date_added": orig.date_added
-        };
-        if (!changes.deleted) {
-          record["date_edited"] = Time.timestamp();
-          if (orig.meta != null) {
-            record["meta"] = orig.meta;
-          }
-        }
-        return this.signRecord(target, record, signed => {
+      return this.readRecords(target, container => {
+        return this.signEdit(target, container.post, r => r?.post_id === post_id, changes, signed => {
           if (signed.error) {
+            if (changes.deleted) Page.cmd("wrapperNotification", ["error", signed.error]);
             if (cb) cb(signed);
             return;
           }
           if (changes.deleted) return this.savePost(signed, target, cb);
           return this.savePost(signed, target, null, cb);
-        }, orig);
+        });
       });
     }
 
@@ -582,57 +640,20 @@
       });
     }
 
-    // Build + sign a NEW version of an existing comment (an edit or a
-    // tombstone) and save it. The immutable origin (post_id/nonce/date_added)
-    // and the comment's place in the thread (post_uri/reply_to) carry over;
-    // clock and supersedes come from what is on disk, so the merge orders this
-    // version after every one this device has seen. A delete is a signed
-    // tombstone, NOT a splice: absence is not deletion on the network.
-    // cb(true/false); false when this device holds no such comment.
+    // A signed tombstone removes a comment. A missing record never does.
     editComment(comment_id, changes, cb, site = this.hub) {
-      if (cb == null) cb = null;
       const target = this.recordTarget(site, "comments.json");
-      return this.readRecords(target, (container) => {
-        var maxClock = 0, orig = null;
-        container.post.forEach((r) => {
-          if (r.comment_id === comment_id) {
-            if (r.clock > maxClock) {
-              maxClock = r.clock;
-            }
-            if (!orig || (r.clock || 0) >= (orig.clock || 0)) {
-              orig = r;
-            }
-          }
-        });
-        if (!orig) {
-          if (cb) cb(false);
-          return;
-        }
-        var record = {
-          "nonce": orig.nonce ? orig.nonce : this.randNonce(),
-          "clock": Math.max(maxClock + 1, Date.now()),
-          "supersedes": maxClock,
-          "deleted": changes.deleted === true,
-          "comment_id": comment_id,
-          "post_uri": orig.post_uri,
-          "body": changes.deleted ? "" : (changes.body != null ? changes.body : orig.body),
-          "date_added": orig.date_added
-        };
-        if (orig.post_id != null) {
-          record["post_id"] = orig.post_id;
-        }
-        if (orig.reply_to) {
-          record["reply_to"] = orig.reply_to;
-        }
-        return this.signRecord(target, record, signed => {
+      return this.readRecords(target, container => {
+        return this.signEdit(target, container.post, r => r?.comment_id === comment_id, changes, signed => {
           if (signed.error) {
+            Page.cmd("wrapperNotification", ["error", signed.error]);
             if (cb) cb(false);
             return;
           }
-          return this.saveComment(signed, target, (res) => {
+          return this.saveComment(signed, target, res => {
             if (cb) cb(res === "ok");
           });
-        }, orig);
+        });
       });
     }
 

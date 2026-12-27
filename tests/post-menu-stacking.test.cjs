@@ -77,7 +77,8 @@ function editFixture() {
   }
   const read = take("fileGet");
   assert.equal(read.args[0], "merged-EpixPost/hub/data/users/alice/posts.json");
-  read.cb(JSON.stringify({post: [{...post.row, nonce: "original", clock: 10}]}));
+  const {post_id, date_added, body} = post.row;
+  read.cb(JSON.stringify({post: [{post_id, date_added, body, nonce: "original", clock: 10, author: "alice", sign: "first"}]}));
   const sign = take("recordSign");
   return {post, sign, take, calls, makePost: f.makePost};
 }
