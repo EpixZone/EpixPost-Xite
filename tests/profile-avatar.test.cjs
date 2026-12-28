@@ -16,7 +16,7 @@ function avatarFixture() {
     calls.push({ name: message.cmd, params: message.params, target, cb(value) { port.postMessage(value); port.close(); } });
   } };
   const context = vm.createContext({
-    Date: { now: () => now }, window: { Page, parent }, Page, URL, MessageChannel, setTimeout, clearTimeout, LogMixin: {},
+    Date: { now: () => now }, window: { Page, parent }, Page, URL, MessageChannel, atob, setTimeout, clearTimeout, LogMixin: {},
     h: (selector, properties) => ({ selector, properties }), PostRemoval: { allowed: () => true },
   });
   function load(relative) {
@@ -152,4 +152,24 @@ test("the thumbnail cache evicts the least recently used entry", { timeout: 3000
   await avatar.get(source(0), 48);
   await fill(1);
   assert.equal(calls.length, 98);
+});
+
+test("xID Lockr profile cards share one picture read and keep ordinary hub photos separate", async () => {
+  const { context, Page, calls, avatar } = avatarFixture();
+  const user = new context.window.User({ hub: "hub", auth_address: "alice.epix" });
+  const url = "epix://" + avatar.profileAddress + "/data/users/alice.epix/avatar.png?sha512=" + "a".repeat(64);
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const requests = [];
+  Page.cmd = (name, args, reply) => { requests.push([name, args.url]); reply(png); };
+  Page.xid_profiles["alice.epix"] = { avatar: url };
+  const elements = [34, 80].map(size => {
+    const { properties } = user.renderAvatar({}, size);
+    const element = { style: {} };
+    properties.afterCreate(element, null, "a.avatar", properties);
+    return element;
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [["publicFileGet", url]]);
+  assert.equal(calls.length, 0);
+  for (const element of elements) assert.equal(element.style.backgroundImage, 'url("data:image/png;base64,' + png + '")');
 });

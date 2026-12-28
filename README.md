@@ -227,9 +227,12 @@ directory, and open the corresponding fixture with `?source=before` or
 
 ### Updating the avatar helper
 
-The local copy of `js/lib/epix-avatar.js` adds a bounded thumbnail cache scoped
-to the active account. When importing a new version from EpixNet, preserve that
-behavior and rerun the profile avatar and navigation tests.
+The shared `js/lib/epix-avatar.js` helper reads a public xID Lockr picture
+through EpixNet when its card becomes visible. Multiple cards reuse the same
+picture until its revision changes or the account cache expires. A missing
+picture uses the local default. Ordinary web avatars and hub photos keep
+their existing display paths. Rerun the profile avatar and navigation tests
+when updating the helper from EpixNet.
 
 ### Publishing this update
 

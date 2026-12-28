@@ -532,6 +532,7 @@ textarea.autosize.loading { opacity: 0.5; pointer-events: none }
 	background-color: var(--epix-surface-2); background-size: cover; background-position: center;
 	vertical-align: middle
 }
+.avatar[data-avatar-missing] { background-image: url("../img/default-avatar.svg") }
 a.avatar:hover { text-decoration: none; opacity: 0.9 }
 .avatar.empty {
 	text-align: center; font-size: 12px; font-weight: 600; color: var(--epix-text-mid);
