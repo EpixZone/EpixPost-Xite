@@ -1,7 +1,13 @@
 (function() {
   class MarkedRenderer extends marked.Renderer {
     image(href, title, text) {
-      return "<code>![" + text + "](" + href + ")</code>";
+      // Marked escapes the caption. Only the viewer can fetch the file.
+      const lockr = window.LockrFile;
+      if (lockr && href.startsWith("epix://") && (lockr.isPicture(href) || lockr.parse(href))) {
+        return `<a href="${href}">${text || href}</a>`;
+      }
+      const literal = href.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return "<code>![" + text + "](" + literal + ")</code>";
     }
   }
 
@@ -34,7 +40,7 @@
       options["breaks"] = true;
       options["sanitize"] = true;
       options["renderer"] = marked_renderer;
-      text = this.fixReply(text);
+      text = this.fixReply(window.LockrFile?.portableText(text) ?? text);
       text = text.replace(/((?<=\s|^)http[s]?:\/\/.*?)(?=\s|$)/g, '<$1>');
       text = marked(text, options);
       text = text.replace(/<a href="mailto:[^\"]+\">(.*?)<\/a>/g, '$1');

@@ -1,5 +1,30 @@
 (function() {
 
+  // The composer, reply boxes and edit fields are created on demand.
+  window.LockrFile?.installPaste(document, ".composer-modal textarea.postfield, .post textarea.autosize");
+
+  // Maquette runs afterUpdate even when the HTML has not changed. Leave an
+  // active player or retry button alone across unrelated feed updates.
+  const mountedBodies = new WeakMap();
+  function mountBody(node, options, selector, props) {
+    if (mountedBodies.get(node) !== props.innerHTML) {
+      mountedBodies.set(node, props.innerHTML);
+      if (props.innerHTML.includes("epix://")) {
+        window.LockrViewer?.mount(node, { manualPictures: props.key === "manual" });
+      }
+    }
+    if (props.classes.maxheight || node.classList.contains("maxheight-limited")) Maxheight.apply(node);
+  }
+
+  function renderBody(body, maxheight = false) {
+    const innerHTML = Text.renderMarked(body);
+    const manual = innerHTML.includes("epix://") && Page.local_storage?.settings?.data_saver;
+    return h("div.body", {
+      key: manual ? "manual" : "auto", innerHTML, classes: { maxheight },
+      afterCreate: mountBody, afterUpdate: mountBody
+    });
+  }
+
   class Post {
     constructor(row, item_list) {
       this.item_list = item_list;
@@ -84,7 +109,7 @@
       this.owned = this.user.auth_address === ((ref = Page.user) != null ? ref.auth_address : void 0);
       if (this.owned) {
         this.editable_body = new Editable("div.body", this.handlePostSave, this.handlePostDelete);
-        this.editable_body.render_function = Text.renderMarked;
+        this.editable_body.render_body = renderBody;
         return this.editable_body.empty_text = " ";
       }
     }
@@ -415,7 +440,7 @@
           return this.handleCommentDelete(parseInt(comment_id), cb);
         };
         this.editable_comments[comment_uri] = new Editable("div.body", handleCommentSave, handleCommentDelete);
-        this.editable_comments[comment_uri].render_function = Text.renderMarked;
+        this.editable_comments[comment_uri].render_body = renderBody;
       }
       return this.editable_comments[comment_uri];
     }
@@ -563,6 +588,7 @@
     // text selection keep working.
     handleCommentBodyClick(e, uri) {
       var node = e.target;
+      if (node.closest?.(".lockr-card")) return true;
       while (node && node !== e.currentTarget) {
         if (node.tagName === "A" || node.tagName === "TEXTAREA" || node.tagName === "BUTTON") {
           return true;
@@ -654,7 +680,7 @@
       if (opts == null) {
         opts = {};
       }
-      var ref1, ref2, ref3;
+      var ref2, ref3;
       var uri = this.getCommentUri(comment);
       var state = this.getCommentState(uri);
       // May be created before the language file loads: re-resolve on render
@@ -675,15 +701,8 @@
       var body_tag;
       if (owned) {
         body_tag = this.getEditableComment(uri).render(comment.body);
-      } else if (!opts.focused && ((ref1 = comment.body) != null ? ref1.length : void 0) > 5000) {
-        body_tag = h("div.body.maxheight", {
-          innerHTML: Text.renderMarked(comment.body),
-          afterCreate: Maxheight.apply
-        });
       } else {
-        body_tag = h("div.body", {
-          innerHTML: Text.renderMarked(comment.body)
-        });
+        body_tag = renderBody(comment.body, !opts.focused && comment.body?.length > 5000);
       }
       return h("div.comment", {
         id: uri,
@@ -797,9 +816,7 @@
           h("span.added", Time.since(pending.date_added))
         ]),
         h("div.comment-body-wrap", [
-          h("div.body", {
-            innerHTML: Text.renderMarked(pending.body)
-          })
+          renderBody(pending.body)
         ]),
         this.renderCommentStatus(status)
       ]);
@@ -1045,7 +1062,6 @@
 
     render() {
       if (!PostRemoval.allowedRow(this.row)) return null;
-      var ref;
       var thread_mode = this.isThreadMode();
       var noanim = this.isNoanim() || thread_mode;
       const tree = this.buildCommentTree();
@@ -1067,14 +1083,8 @@
         style: this.menu && this.menu.visible ? "z-index: 1; position: relative" : ""
       }, [
         this.renderHeader(),
-        this.owned ? this.editable_body.render(this.getEditedBody()) : h("div.body", {
-          classes: {
-            maxheight: !thread_mode && !this.row.selected && ((ref = this.row.body) != null ? ref.length : void 0) > 3000
-          },
-          innerHTML: Text.renderMarked(this.row.body),
-          afterCreate: Maxheight.apply,
-          afterUpdate: Maxheight.apply
-        }),
+        this.owned ? this.editable_body.render(this.getEditedBody()) :
+          renderBody(this.row.body, !thread_mode && !this.row.selected && this.row.body?.length > 3000),
         this.meta ? this.meta.render() : void 0,
         this.renderActions(tree),
         thread_mode ? h("div.comment-list.thread", [

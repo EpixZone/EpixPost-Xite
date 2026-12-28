@@ -46,7 +46,7 @@ function setup(options = {}) {
     }
   };
   const context = vm.createContext({
-    Page: page, window: {crypto: require("node:crypto").webcrypto}, LogMixin: {log() {}},
+    Page: page, window: {crypto: require("node:crypto").webcrypto, LockrFile: options.lockr}, LogMixin: {log() {}},
     _: s => s, Time: {timestamp: () => 100},
     Text: {fileEncode: data => Buffer.from(JSON.stringify(data)).toString("base64"), jsonEncode: JSON.stringify}
   });
@@ -76,6 +76,29 @@ test("new posts and replies bind the selected hub, independent of the app's addr
   const reply = setup();
   reply.user.comment(other, comment.post_uri, "🌐", null, comment.reply_to);
   assert.equal(reply.check(other, "comments.json").reply_to, comment.reply_to);
+});
+
+test("only the authored body is made portable before signing posts, replies and edits", () => {
+  const path = home + "/?file=" + "a".repeat(32);
+  const local = "http://localhost:49001/" + path;
+  const ref = "epix://" + path;
+  const {LockrFile: lockr} = require("./helpers/lockr.cjs");
+  const post = setup({lockr});
+  post.user.post(local, {magnet: local});
+  assert.equal(post.signs[0][0].body, ref);
+  assert.equal(post.check(home, "posts.json").meta, JSON.stringify({magnet: local}));
+
+  const reply = setup({lockr});
+  reply.user.comment(home, comment.post_uri, local, null, comment.reply_to);
+  assert.equal(reply.check(home, "comments.json").body, ref);
+
+  for (const item of [topic, comment]) {
+    const edit = setup({lockr, existing: [signedRecord([item, "old/path", other], author)]});
+    if (item === topic) edit.user.editPost(topic.post_id, {body: local}, null, other);
+    else edit.user.editComment(comment.comment_id, {body: local}, null, other);
+    assert.equal(edit.signs[0][0].body, ref);
+    assert.equal(edit.check(other, item === topic ? "posts.json" : "comments.json").body, ref);
+  }
 });
 
 for (const deleted of [false, true]) {

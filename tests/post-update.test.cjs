@@ -488,3 +488,75 @@ test("malformed media cannot break feed loading or hide the post and replies", (
   assert.equal(list.items[5].meta.meta.magnet, "magnet:?xt=test");
   assert.equal(list.items[6].meta.meta.img, "160,90,fff,0");
 });
+
+test("Lockr previews survive refreshes, follow edits and stay out of collapsed replies", () => {
+  const f = fixture();
+  const item = post(f);
+  const mounts = [];
+  f.context.window.LockrViewer = {mount(node, options) { mounts.push([node.innerHTML, options.manualPictures]); }};
+  const ref = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "a".repeat(32);
+  item.row.body = ref;
+  replyChain(item, 2);
+  item.row.comments[1].body = "Reply " + ref;
+  const state = item.getCommentState("bob_1");
+  state.collapsed = true;
+  f.mount(item.render);
+  f.render();
+  assert.deepEqual(mounts, [[ref, false]]);
+  state.toggleReplies();
+  f.render();
+  assert.deepEqual(mounts.pop(), ["Reply " + ref, false]);
+  item.row.body = "Updated " + ref;
+  f.render();
+  f.assertResponsive();
+  assert.deepEqual(mounts, [[ref, false], ["Updated " + ref, false]]);
+  f.context.Page.local_storage = {settings: {data_saver: true}};
+  f.render();
+  assert.deepEqual(mounts.slice(-2), [["Updated " + ref, true], ["Reply " + ref, true]]);
+  assert.ok(item.handleCommentBodyClick({target: {closest: selector => selector === ".lockr-card"}}, "bob_2"));
+});
+
+test("Markdown defers local Lockr pictures and file links to the viewer without loading image URLs", () => {
+  const f = fixture();
+  const {context} = f;
+  const location = {host: "localhost", pathname: "/epix/"};
+  context.document.location = context.window.location = location;
+  context.marked = require("../js/lib/marked.min.js");
+  const file = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "a".repeat(32);
+  const {LockrFile, EpixAvatar} = require("./helpers/lockr.cjs");
+  context.window.LockrFile = LockrFile;
+  const avatar = "epix://" + EpixAvatar.profileAddress + "/data/users/alice.epix/avatar.png?sha512=" + "b".repeat(64);
+  const pasted = avatar.replace("epix://", "http://localhost:43999/");
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/utils/Text.js"), "utf8"), context);
+  const {Text, marked_renderer} = context.window;
+  context.marked_renderer = marked_renderer;
+  const html = Text.renderMarked(`![<i>Alice</i>](${pasted}) ![file](${file}) ![other](https://example.com/a.png)`);
+  assert.ok(html.includes(`<a href="${avatar}">&lt;i&gt;Alice&lt;/i&gt;</a>`));
+  assert.ok(html.includes(`<a href="${file}">file</a>`));
+  assert.ok(html.includes("<code>![other](https://example.com/a.png)</code>"));
+  assert.doesNotMatch(html, /<img|localhost/);
+});
+
+test("an author's editor shows raw text and restores the Data saver preview when closed", () => {
+  const f = fixture();
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/utils/Editable.js"), "utf8"), f.context);
+  f.context.Editable = f.context.window.Editable;
+  f.context.Page.local_storage = {settings: {data_saver: true}};
+  const item = post(f);
+  const ref = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "b".repeat(32);
+  item.setRow({...item.row, directory: "data/users/alice", body: ref});
+  const mounts = [];
+  f.context.window.LockrViewer = {mount(node, options) { mounts.push([node.innerHTML, options.manualPictures]); }};
+  f.mount(item.render);
+  assert.deepEqual(mounts, [[ref, true]]);
+  const editor = item.editable_body;
+  editor.handleEditClick();
+  editor.field_edit.attrs.focused = false;
+  f.render();
+  assert.equal(editor.field_edit.node.value, ref);
+  assert.equal(nodes(item.render(), "div.body").length, 0);
+  editor.handleCancelClick();
+  f.render();
+  assert.deepEqual(mounts, [[ref, true], [ref, true]]);
+  f.assertResponsive();
+});

@@ -413,6 +413,63 @@ async function expectLive(reader, publish, item) {
     release({});
   }
 }
+async function checkPortableLinks(writer, reader) {
+  const address = await writer.f.evaluate(() => EpixAvatar.profileAddress);
+  const path = address + "/data/users/alice.epix/avatar.png?sha512=" + "a".repeat(64);
+  const file = "epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "d".repeat(32);
+  const sender = "http://127.0.0.1:42230/";
+  const local = "http://127.0.0.1:42231/";
+  const requests = [];
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  for (const client of [writer, reader]) {
+    await client.page.route("http://127.0.0.1:4223*/**", route => {
+      requests.push(route.request().url());
+      return route.fulfill({contentType: "image/png", body: Buffer.from(png, "base64")});
+    });
+    await client.f.evaluate(({manual, local}) => {
+      Page.local_storage.settings.data_saver = manual;
+      const original = Page.cmd.bind(Page);
+      window.lockrRequests = [];
+      Page.cmd = (command, params, callback) => {
+        if (command === "wrapperAvatarThumbnailVersion") return callback({version: 1, origin: local});
+        if (command === "publicFileGet" || command === "corsPermission") {
+          lockrRequests.push({command, params});
+          return Promise.resolve(command === "publicFileGet" ? true : "denied");
+        }
+        return original(command, params, callback);
+      };
+    }, {manual: client === reader, local: new URL(local).origin});
+  }
+  const composer = writer.f.locator(".composer-modal textarea");
+  await writer.f.locator(".fake-input").first().click();
+  await writer.f.locator(".composer-modal .hub-select").selectOption(target);
+  await composer.focus();
+  await composer.evaluate((field, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, "At the summit " + sender + path + " " + sender + file);
+  const body = "At the summit epix://" + path + " epix://" + file;
+  assert.equal(await composer.inputValue(), body);
+  await writer.f.locator(".composer-submit").click();
+  const post = client => client.f.locator(".post-list .post").filter({ hasText: "At the summit" }).first();
+  await post(writer).locator("img.lockr-picture").waitFor();
+  await post(reader).locator(".lockr-show").waitFor();
+  assert.ok(network.get(target + "/data/users/alice.epix/posts.json").post.some(entry => entry.body === body));
+  assert.deepEqual(await reader.f.evaluate(() => lockrRequests), []);
+  await post(reader).locator(".lockr-show").click();
+  await post(reader).locator("img.lockr-picture").evaluate(image => image.decode());
+  assert.equal(await post(reader).locator("img.lockr-picture").getAttribute("src"), local + path);
+  assert.deepEqual(await reader.f.evaluate(() => lockrRequests), [
+    {command: "publicFileGet", params: {url: "epix://" + path, prepare_only: true}}
+  ]);
+  await post(reader).locator(".lockr-toggle").click();
+  await post(reader).getByText(/Access was not granted/).waitFor();
+  assert.equal(await reader.f.evaluate(() => lockrRequests.at(-1).command), "corsPermission");
+  assert.ok(requests.length && requests.every(url => url === local + path));
+  console.log("Passed portable pasted links, reader port, Data saver and Lockr permissions");
+}
+
 async function run(browser) {
   const a = await open(browser, "alice", 1280),
     b = await open(browser, "bob", 390, true);
@@ -505,6 +562,7 @@ async function run(browser) {
   await nav(c, "Home");
   await c.f.getByText("I can bring a map", { exact: true }).first().waitFor();
   console.log("Passed — Cara could preview by address, download and read without joining");
+  await checkPortableLinks(a, c);
   assert.deepEqual(errors, []);
 }
 (async () => {

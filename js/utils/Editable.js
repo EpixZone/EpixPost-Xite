@@ -12,7 +12,7 @@
       this.render = this.render.bind(this);
       this.node = null;
       this.editing = false;
-      this.render_function = null;
+      this.render_body = null;
       this.empty_text = "Click here to edit this field";
     }
 
@@ -61,7 +61,7 @@
         return h("div.editable", { enterAnimation: Animation.slideDown },
           h("a.icon.icon-edit", { key: this.node, href: "#Edit", onclick: this.handleEditClick }),
           !body ? h(this.type, h("span.empty", { onclick: this.handleEditClick }, this.empty_text))
-            : this.render_function ? h(this.type, { innerHTML: this.render_function(body) })
+            : this.render_body ? this.render_body(body)
             : h(this.type, body)
         );
       }

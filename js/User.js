@@ -21,6 +21,12 @@
     });
   }
 
+  // Normalize only authored text, before recordSign. Leave signed history,
+  // attachment metadata, and migrations unchanged.
+  function portableBody(body) {
+    return typeof body === "string" && window.LockrFile ? window.LockrFile.portableText(body) : body;
+  }
+
   class User {
     constructor(row, item_list) {
       this.item_list = item_list;
@@ -412,7 +418,7 @@
       const record = {
         post_id: anchor.post_id, nonce: anchor.nonce, date_added: anchor.date_added,
         clock: Math.max(latest.clock + 1, Date.now()), supersedes: latest.clock,
-        deleted: changes.deleted === true, body: changes.deleted ? "" : changes.body ?? latest.body
+        deleted: changes.deleted === true, body: changes.deleted ? "" : portableBody(changes.body) ?? latest.body
       };
       if (anchor.comment_id !== undefined) {
         record.comment_id = anchor.comment_id;
@@ -642,7 +648,7 @@
         "deleted": false,
         "comment_id": Date.now(),
         "post_uri": post_uri,
-        "body": body,
+        "body": portableBody(body),
         "date_added": Time.timestamp()
       };
       if (reply_to) {
@@ -887,7 +893,7 @@
         "clock": Date.now(),
         "supersedes": 0,
         "deleted": false,
-        "body": body,
+        "body": portableBody(body),
         "date_added": Time.timestamp()
       };
       if (meta) {
