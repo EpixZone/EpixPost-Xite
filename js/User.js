@@ -4,6 +4,23 @@
     EpixAvatar.bind(element, props.key, Number(props["data-avatar-size"]), { background: true });
   }
 
+  function bindLockrPhoto(image, options, selector, props) {
+    EpixAvatar.bind(image, props.key, Number(props["data-avatar-size"]));
+  }
+
+  function updatePhotoFallback(event) {
+    var avatar = event.target.parentElement;
+    if (avatar) avatar.toggleAttribute("data-avatar-missing", event.type === "error");
+  }
+
+  function lockrPhoto(url, size) {
+    return h("img", {
+      key: url, alt: "", "data-avatar-size": String(size),
+      afterCreate: bindLockrPhoto, afterUpdate: bindLockrPhoto,
+      onerror: updatePhotoFallback, onload: updatePhotoFallback
+    });
+  }
+
   class User {
     constructor(row, item_list) {
       this.item_list = item_list;
@@ -484,6 +501,7 @@
         // Each source owns its DOM node. A late thumbnail reply cannot paint
         // a locally uploaded avatar or a removed hub's fallback.
         attrs.key = avatar_url;
+        if (EpixAvatar.isLockr(avatar_url)) return h(selector, attrs, [lockrPhoto(avatar_url, size)]);
         attrs["data-avatar-size"] = String(size);
         attrs.afterCreate = bindXidAvatar;
         attrs.afterUpdate = bindXidAvatar;

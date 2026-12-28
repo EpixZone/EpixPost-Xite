@@ -17,7 +17,7 @@ function avatarFixture() {
   } };
   const context = vm.createContext({
     Date: { now: () => now }, window: { Page, parent }, Page, URL, MessageChannel, atob, setTimeout, clearTimeout, LogMixin: {},
-    h: (selector, properties) => ({ selector, properties }), PostRemoval: { allowed: () => true },
+    h: (selector, properties, children) => ({ selector, properties, children }), PostRemoval: { allowed: () => true },
   });
   function load(relative) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", relative), "utf8"), context);
@@ -154,22 +154,43 @@ test("the thumbnail cache evicts the least recently used entry", { timeout: 3000
   assert.equal(calls.length, 98);
 });
 
-test("xID Lockr profile cards share one picture read and keep ordinary hub photos separate", async () => {
+test("xID Lockr cards keep their links and use a native image with a copyable address", async () => {
   const { context, Page, calls, avatar } = avatarFixture();
   const user = new context.window.User({ hub: "hub", auth_address: "alice.epix" });
-  const url = "epix://" + avatar.profileAddress + "/data/users/alice.epix/avatar.png?sha512=" + "a".repeat(64);
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const path = "/data/users/alice.epix/avatar.png?sha512=" + "a".repeat(64);
+  const url = "epix://" + avatar.profileAddress + path;
   const requests = [];
-  Page.cmd = (name, args, reply) => { requests.push([name, args.url]); reply(png); };
+  Page.cmd = (name, args, reply) => {
+    if (name === "wrapperAvatarThumbnailVersion") return reply({ version: 1, origin: wrapperOrigin });
+    requests.push([name, args.url, args.prepare_only]);
+    reply(true);
+  };
   Page.xid_profiles["alice.epix"] = { avatar: url };
-  const elements = [34, 80].map(size => {
-    const { properties } = user.renderAvatar({}, size);
-    const element = { style: {} };
-    properties.afterCreate(element, null, "a.avatar", properties);
-    return element;
+  const images = ["span.avatar", "a.avatar"].map((selector, index) => {
+    const attrs = index ? { href: "?Profile/alice.epix" } : {};
+    const card = user.renderAvatar(attrs, index ? 80 : 34, selector);
+    assert.equal(card.selector, selector);
+    if (index) assert.equal(card.properties.href, "?Profile/alice.epix");
+    const [child] = card.children;
+    assert.equal(child.selector, "img");
+    const image = {
+      style: {}, parentElement: { toggleAttribute(key, value) { this[key] = value; } },
+      setAttribute(key, value) { this[key] = value; },
+      getAttribute(key) { return this[key]; },
+      removeAttribute(key) { delete this[key]; }
+    };
+    child.properties.afterCreate(image, null, child.selector, child.properties);
+    child.properties.afterUpdate(image, null, child.selector, child.properties);
+    return { image, child };
   });
   await new Promise(setImmediate);
-  assert.deepEqual(requests, [["publicFileGet", url]]);
+  assert.deepEqual(requests, [["publicFileGet", url, true]]);
   assert.equal(calls.length, 0);
-  for (const element of elements) assert.equal(element.style.backgroundImage, 'url("data:image/png;base64,' + png + '")');
+  for (const { image, child } of images) {
+    assert.equal(image.src, "https://" + avatar.profileAddress + ".epix" + path);
+    child.properties.onerror({ type: "error", target: image });
+    assert.equal(image.parentElement["data-avatar-missing"], true);
+    child.properties.onload({ type: "load", target: image });
+    assert.equal(image.parentElement["data-avatar-missing"], false);
+  }
 });
