@@ -387,15 +387,15 @@
     // An edit is a new signed version of the same comment (the merge picks the
     // causally-latest); it can never touch any other comment.
     handleCommentSave(comment_id, body, cb) {
-      return Page.user.editComment(comment_id, { body: body }, cb, this.row.site);
+      return Page.user.editComment(comment_id, { body: body, post_uri: this.getPostUri() }, cb, this.row.site);
     }
 
     // A delete is a signed tombstone, NOT a splice: absence is not deletion on
     // the network, so only a signed tombstone hides the comment.
     handleCommentDelete(comment_id, cb) {
-      return Page.user.editComment(comment_id, { deleted: true }, (res) => {
+      return Page.user.editComment(comment_id, { deleted: true, post_uri: this.getPostUri() }, (res) => {
         cb(res);
-        return this.unfollow();
+        if (res) return this.unfollow();
       }, this.row.site);
     }
 

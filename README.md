@@ -79,6 +79,18 @@ Hub owners can review the per-collection `merge_files` limits in
 `data/users/content.json` when planning capacity. Changing a hub policy
 requires signing and publishing the updated manifest.
 
+### Editing on a second device
+
+Link each device to the same xID with its own key. Keep both keys active.
+Select that xID on each device and let the hub sync the original post or
+comment. You do not need to copy keys between devices.
+
+Linked edits require EpixNet nodes that advertise `serverInfo.xid_record_edits`
+and a chain-backed xID directory. Each new edit signs the original record's
+signature in `xid_edit_of` and keeps its post and reply identifiers. The
+creator can keep editing with the original key. Older readers can show the
+previous text until they upgrade.
+
 ## Database
 
 - **File:** `merged-EpixPost/EpixPost.db`

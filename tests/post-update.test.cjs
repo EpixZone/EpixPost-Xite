@@ -418,7 +418,8 @@ test("editing an xID reply uses the post's hub and preserves its parent", () => 
   assert.ok(editable);
   user.readRecords = (target, cb) => {
     assert.equal(target.hub, "epix1hub");
-    cb({ post: [{ ...item.row.comments[1], nonce: "original", post_uri: "bob_1", clock: 1 }] });
+    cb({ post: [{ ...item.row.comments[1], nonce: "original", post_uri: "bob_1", clock: 1,
+      post_id: 42, author: "alice", sign: "first" }] });
   };
   f.context.Page.cmd = (command, params, cb) => {
     assert.equal(command, "recordSign");

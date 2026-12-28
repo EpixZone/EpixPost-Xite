@@ -160,7 +160,7 @@
       Array.isArray(snapshot.identities) && snapshot.identities.some(function(entry) {
         // Revoked keys are excluded even for old records. Their timestamps
         // are self-reported, so they cannot prove signing before revocation.
-        return entry.address === signer && entry.active === true &&
+        return entry?.address === signer && entry.active === true &&
           (entry.revoked_at == null || entry.revoked_at === 0) &&
           (entry.revoked_at_time == null || entry.revoked_at_time === 0);
       });
@@ -270,6 +270,37 @@
       };
       attempt(true);
       return cancel;
+    }
+
+    // A hub owner or moderator may also be a directory signer. Editing a
+    // record from another device requires two active keys of the same xID.
+    verifyEditSigners(target, isCurrent, creator, cb) {
+      const identity = this.currentIdentity();
+      const guard = () => {
+        if (isCurrent() && this.currentIdentity() === identity) return true;
+        cb(error(_("The account or hub changed. Please try again.")));
+        return false;
+      };
+      if (!guard()) return;
+      if (!identity || !/^[a-z0-9][a-z0-9-]*\.epix$/.test(identity) ||
+          !target.innerPath.startsWith("data/users/" + identity + "/")) {
+        return cb(error(_("Select the xID that created this record, or use the original device.")));
+      }
+      this.request("fileRules", [target.manifest], rules => {
+        if (!guard()) return;
+        if (!trustedRules(rules, identity)) {
+          return cb(error(_("This hub could not verify the xID directory. Sync the hub and try again.")));
+        }
+        this.resolveIdentity(identity, guard, snapshot => {
+          if (!snapshot || snapshot.error || snapshot.name + "." + snapshot.tld !== identity) {
+            return cb(error(_("Could not verify your linked devices. Check the connection and try again.")));
+          }
+          if (!validSigner(snapshot, identity, creator) || !validSigner(snapshot, identity, target.signer)) {
+            return cb(error(_("The original and current device keys must both be active on the same xID.")));
+          }
+          cb();
+        });
+      });
     }
 
     load(cb) {
