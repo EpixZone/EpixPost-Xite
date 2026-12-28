@@ -648,7 +648,10 @@ a.avatar:hover { text-decoration: none; opacity: 0.9 }
 }
 .composer-close:hover { background-color: var(--epix-surface-2); text-decoration: none }
 .composer-close::before { width: 18px; height: 18px }
-.composer-submit { margin-left: auto; min-width: 90px }
+.composer-submit {
+	display: inline-flex; align-items: center; justify-content: center;
+	margin-left: auto; min-width: 90px
+}
 .hub-select {
 	background-color: var(--epix-surface); color: var(--epix-text); border: 1px solid var(--epix-border-strong);
 	border-radius: var(--epix-radius-md); padding: 8px 10px; font-size: 13px; max-width: 200px;
