@@ -28,6 +28,7 @@ function fixture() {
   const Page = Object.create(context.window.EpixPost.prototype);
   Object.assign(Page, {
     address: "post",
+    initial_site_reads_done: true,
     user: false,
     user_hubs: {},
     user_check_generation: 0,

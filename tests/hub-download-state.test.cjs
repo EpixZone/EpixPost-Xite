@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const HUB = "epix1fixturehub";
 const OTHER = "epix1otherhub";
 const complete = () => ({content: {merged_type: "EpixPost"}, bad_files: 0, tasks: 0});
+const cloned = () => ({...complete(), clone_status: {state: "complete"}});
 
 function fixture() {
   const calls = [], timers = new Map();
@@ -142,12 +143,13 @@ test("missing completion and missing verification replies are bounded", () => {
 });
 
 test("late verification cannot overwrite a retried attempt", () => {
-  const {Page, ack, done, take, advance} = fixture();
+  const {Page, calls, ack, done, take, advance} = fixture();
   Page.needSite(HUB); ack(); done(HUB);
-  const oldCheck = take("mergerSiteList");
   advance(Page.HUB_SYNC_MAX);
+  const delayed = calls.filter(call => call.name === "mergerSiteList");
+  assert.ok(delayed.length > 1);
   Page.retryHubDownload(HUB, () => {}); ack();
-  oldCheck.cb({[HUB]: complete()});
+  delayed.forEach(() => take("mergerSiteList").cb({[HUB]: cloned()}));
   assert.equal(Page.getHubDownload(HUB).state, "downloading");
   done(HUB); take("mergerSiteList").cb({});
   assert.equal(Page.getHubDownload(HUB).state, "unavailable");
@@ -235,4 +237,91 @@ test("already complete hubs need no new download and removing one clears its sta
   Page.needSite(HUB); ack(); done(HUB); take("mergerSiteList").cb({});
   Page.cmd("mergerSiteDelete", HUB, () => {});
   assert.equal(Page.getHubDownload(HUB).state, "idle");
+});
+
+test("a finished clone without site_done clears the first-hub banner after verification", () => {
+  const {Page, calls, ack, take, advance} = fixture();
+  Page.needSite(HUB); ack();
+  // A clone event can still carry an old task count. Only the fresh list
+  // should determine whether the hub is ready to use.
+  Page.noteHubProgress({address: HUB, event: ["clone_status", "complete"], tasks: 3});
+  assert.equal(Page.hubSyncActive(), true);
+  advance(1000);
+  take("mergerSiteList").cb({[HUB]: cloned()});
+  assert.equal(Page.getHubDownload(HUB).state, "ready");
+  assert.equal(Page.hubSyncActive(), false);
+  advance(Page.HUB_SYNC_MAX);
+  assert.equal(calls.filter(call => call.name === "mergerSiteList").length, 1);
+});
+
+test("silent downloads recover from a missed completion without treating a manifest as success", () => {
+  const {Page, ack, take, advance} = fixture();
+  Page.needSite(HUB); ack();
+  for (const site of [null, complete(), {...cloned(), tasks: 1}, {...cloned(), bad_files: 1},
+      {...complete(), clone_status: {state: "waiting"}, settings: {downloaded: 123}}]) {
+    advance(Page.HUB_SYNC_IDLE);
+    take("mergerSiteList").cb({[HUB]: site});
+    assert.equal(Page.getHubDownload(HUB).state, "downloading");
+    assert.equal(Page.hubSyncActive(), true);
+    assert.equal(Page.canJoinHub(HUB, site), false);
+  }
+  advance(Page.HUB_SYNC_IDLE);
+  take("mergerSiteList").cb({[HUB]: cloned()});
+  assert.equal(Page.getHubDownload(HUB).state, "ready");
+  assert.equal(Page.hubSyncActive(), false);
+});
+
+test("a dropped verification reply is retried and the late response cannot revive the bar", () => {
+  const {Page, ack, done, advance, take} = fixture();
+  Page.needSite(HUB); ack(); done(HUB);
+  const old = take("mergerSiteList");
+  advance(Page.HUB_SYNC_IDLE);
+  take("mergerSiteList").cb({[HUB]: complete()});
+  old.cb({[HUB]: {...complete(), tasks: 4}});
+  assert.equal(Page.getHubDownload(HUB).state, "ready");
+  assert.equal(Page.hubSyncActive(), false);
+});
+
+test("passive hub progress ends on clone completion and ordinary updates cannot restart it", () => {
+  const {Page} = fixture();
+  Page.noteHubProgress({address: HUB, event: ["file_added", "content.json"]});
+  assert.equal(Page.hubSyncActive(), true);
+  Page.noteHubProgress({address: HUB, event: ["clone_status", "complete"], tasks: 2});
+  assert.equal(Page.hubSyncActive(), false);
+  for (const event of [["file_added", "posts.json"], ["file_done", "posts.json"]]) {
+    Page.noteHubProgress({address: HUB, event, ...cloned()});
+    assert.equal(Page.hubSyncActive(), false);
+  }
+});
+
+test("a completion that precedes acknowledgement verifies only after acceptance", () => {
+  const {Page, calls, ack, take, advance} = fixture();
+  Page.needSite(HUB);
+  Page.noteHubProgress({address: HUB, event: ["clone_status", "complete"]});
+  advance(1000);
+  assert.equal(calls.length, 1);
+  ack();
+  advance(1000);
+  take("mergerSiteList").cb({[HUB]: cloned()});
+  assert.equal(Page.hubSyncActive(), false);
+});
+
+test("a failed add with retained task counts stops the banner and offers retry", () => {
+  const {Page, ack, done, take} = fixture();
+  Page.needSite(HUB); ack(); done(HUB);
+  take("mergerSiteList").cb({[HUB]: {...complete(), tasks: 3, clone_status: {state: "waiting"}}});
+  assert.equal(Page.getHubDownload(HUB).state, "unavailable");
+  assert.equal(Page.hubSyncActive(), false);
+});
+
+test("lost-event recovery does not queue verifications on a closed socket", () => {
+  const {Page, calls, ack, take, advance} = fixture();
+  Page.needSite(HUB); ack();
+  Page._socketClosed = true;
+  advance(3 * Page.HUB_SYNC_IDLE);
+  assert.equal(calls.length, 1);
+  Page._socketClosed = false;
+  advance(Page.HUB_SYNC_IDLE);
+  take("mergerSiteList").cb({[HUB]: cloned()});
+  assert.equal(Page.hubSyncActive(), false);
 });
