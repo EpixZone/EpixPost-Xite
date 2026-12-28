@@ -103,21 +103,24 @@ async function openMenu() {
   await wait();
   return document.querySelector(".post .menu.visible");
 }
+function checkButtonLayout(button, name, minHeight) {
+  const box = button.getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(button);
+  const labelBox = range.getBoundingClientRect();
+  const centerOffset = Math.abs((box.top + box.bottom - labelBox.top - labelBox.bottom) / 2);
+  check(name + " button meets its minimum height", box.height >= minHeight,
+    "height=" + box.height + ", expected at least " + minHeight + "px");
+  check(name + " label is vertically centered", centerOffset <= 1.5,
+    "center offset=" + centerOffset.toFixed(2) + "px");
+  return box;
+}
 function checkEditorButtons(editor, prefix) {
   const row = editor.querySelector(".editablebuttons");
   const rowBox = row.getBoundingClientRect();
   for (const action of ["Cancel", "Delete", "Save"]) {
     const button = row.querySelector('a[href="#' + action + '"]');
-    const box = button.getBoundingClientRect();
-    const range = document.createRange();
-    range.selectNodeContents(button);
-    const labelBox = range.getBoundingClientRect();
-    const centerOffset = Math.abs((box.top + box.bottom - labelBox.top - labelBox.bottom) / 2);
-    const style = getComputedStyle(button);
-    check(prefix + ": " + action + " button has a full touch target", box.height >= 44,
-      "height=" + box.height + ", min-height=" + style.minHeight + ", coarse=" + matchMedia("(pointer: coarse)").matches + ", touch simulation=" + touchSimulation);
-    check(prefix + ": " + action + " label is vertically centered", centerOffset <= 1.5,
-      "center offset=" + centerOffset.toFixed(2) + "px");
+    const box = checkButtonLayout(button, prefix + ": " + action, 44);
     check(prefix + ": " + action + " button stays inside its row",
       box.left >= rowBox.left - 1 && box.right <= rowBox.right + 1);
   }
@@ -162,6 +165,8 @@ async function run() {
     await wait(750);
     click(document.querySelector("#fixture button"));
     await wait();
+    const touch = touchSimulation || matchMedia("(pointer: coarse)").matches;
+    checkButtonLayout(document.querySelector(".composer-submit"), action + ": Post", touch ? 44 : 40);
     const composer = Page.composer.field_post.node;
     composer.value = "A new post";
     composer.dispatchEvent(new Event("input", { bubbles: true }));
