@@ -24,7 +24,7 @@
   // Normalize only authored text, before recordSign. Leave signed history,
   // attachment metadata, and migrations unchanged.
   function portableBody(body) {
-    return typeof body === "string" && window.LockrFile ? window.LockrFile.portableText(body) : body;
+    return typeof body === "string" && window.SharedFiles ? window.SharedFiles.portableText(body) : body;
   }
 
   class User {

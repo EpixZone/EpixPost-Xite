@@ -46,7 +46,7 @@ function setup(options = {}) {
     }
   };
   const context = vm.createContext({
-    Page: page, window: {crypto: require("node:crypto").webcrypto, LockrFile: options.lockr}, LogMixin: {log() {}},
+    Page: page, window: {crypto: require("node:crypto").webcrypto, SharedFiles: options.lockr}, LogMixin: {log() {}},
     _: s => s, Time: {timestamp: () => 100},
     Text: {fileEncode: data => Buffer.from(JSON.stringify(data)).toString("base64"), jsonEncode: JSON.stringify}
   });
@@ -82,7 +82,7 @@ test("only the authored body is made portable before signing posts, replies and 
   const path = home + "/?file=" + "a".repeat(32);
   const local = "http://localhost:49001/" + path;
   const ref = "epix://" + path;
-  const {LockrFile: lockr} = require("./helpers/lockr.cjs");
+  const {SharedFiles: lockr} = require("./helpers/lockr.cjs");
   const post = setup({lockr});
   post.user.post(local, {magnet: local});
   assert.equal(post.signs[0][0].body, ref);

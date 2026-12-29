@@ -493,7 +493,7 @@ test("Lockr previews survive refreshes, follow edits and stay out of collapsed r
   const f = fixture();
   const item = post(f);
   const mounts = [];
-  f.context.window.LockrViewer = {mount(node, options) { mounts.push([node.innerHTML, options.manualPictures]); }};
+  f.context.window.SharedFiles = {mount(node, options) { mounts.push([node.innerHTML, options.manualPictures]); }};
   const ref = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "a".repeat(32);
   item.row.body = ref;
   replyChain(item, 2);
@@ -523,8 +523,8 @@ test("Markdown defers local Lockr pictures and file links to the viewer without 
   context.document.location = context.window.location = location;
   context.marked = require("../js/lib/marked.min.js");
   const file = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "a".repeat(32);
-  const {LockrFile, EpixAvatar} = require("./helpers/lockr.cjs");
-  context.window.LockrFile = LockrFile;
+  const {SharedFiles, EpixAvatar} = require("./helpers/lockr.cjs");
+  context.window.SharedFiles = SharedFiles;
   const avatar = "epix://" + EpixAvatar.profileAddress + "/data/users/alice.epix/avatar.png?sha512=" + "b".repeat(64);
   const pasted = avatar.replace("epix://", "http://localhost:43999/");
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../js/utils/Text.js"), "utf8"), context);
@@ -546,7 +546,7 @@ test("an author's editor shows raw text and restores the Data saver preview when
   const ref = "epix://epix1x8g58j92atv2qt8g3akakh6vufu95ps2v9vvfs/?file=" + "b".repeat(32);
   item.setRow({...item.row, directory: "data/users/alice", body: ref});
   const mounts = [];
-  f.context.window.LockrViewer = {mount(node, options) { mounts.push([node.innerHTML, options.manualPictures]); }};
+  f.context.window.SharedFiles = {mount(node, options) { mounts.push([node.innerHTML, options.manualPictures]); }};
   f.mount(item.render);
   assert.deepEqual(mounts, [[ref, true]]);
   const editor = item.editable_body;

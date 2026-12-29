@@ -1,7 +1,7 @@
 (function() {
 
   // The composer, reply boxes and edit fields are created on demand.
-  window.LockrFile?.installPaste(document, ".composer-modal textarea.postfield, .post textarea.autosize");
+  window.SharedFiles?.installPaste(document, ".composer-modal textarea.postfield, .post textarea.autosize");
 
   // Maquette runs afterUpdate even when the HTML has not changed. Leave an
   // active player or retry button alone across unrelated feed updates.
@@ -10,7 +10,7 @@
     if (mountedBodies.get(node) !== props.innerHTML) {
       mountedBodies.set(node, props.innerHTML);
       if (props.innerHTML.includes("epix://")) {
-        window.LockrViewer?.mount(node, { manualPictures: props.key === "manual" });
+        window.SharedFiles?.mount(node, { manualPictures: props.key === "manual" });
       }
     }
     if (props.classes.maxheight || node.classList.contains("maxheight-limited")) Maxheight.apply(node);
