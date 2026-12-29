@@ -248,6 +248,11 @@ for access. Only the configured xID photo slot can load without a grant.
 See `js/utils/SharedFiles.js` for the integration.
 Data saver keeps all previews manual.
 
+Preview cards keep the caption above the file. Use **…** for the filename,
+source address and link. **×** closes the preview. For optional downloads,
+EpixNet asks before removing the local copy. Dismiss the prompt to keep it.
+Leaving the page keeps your downloads.
+
 Select the signal bars on an audio or video player to see downloaded
 chunks, buffering, speed and peer details.
 
