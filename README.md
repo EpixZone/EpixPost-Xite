@@ -249,10 +249,7 @@ See `js/utils/SharedFiles.js` for the integration.
 Data saver keeps all previews manual.
 
 Select the signal bars on an audio or video player to see downloaded
-chunks, buffering, speed and peer details. EpixNet shares downloaded files by
-default while serving the Xite. On supported nodes, choose **Don’t share**
-or **Share** on a file preview and confirm in EpixNet. The setting applies
-to identical content across Xites on this node. You keep the local copy.
+chunks, buffering, speed and peer details.
 
 Include `js/lib/epix-files.js`, `js/utils/SharedFiles.js` and
 `lockr-worker.js` when signing a release. Keep the worker local so it
