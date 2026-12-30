@@ -448,9 +448,29 @@ async function checkPortableLinks(writer, reader) {
     const clipboardData = new DataTransfer();
     clipboardData.setData("text/plain", text);
     field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-  }, "At the summit " + sender + path + " " + sender + file);
-  const body = "At the summit epix://" + path + " epix://" + file;
+  }, "At the summit " + sender + path);
+  const initial = "At the summit epix://" + path;
+  assert.equal(await composer.inputValue(), initial);
+  await writer.f.evaluate(() => {
+    Page.openPicker = () => {
+      const {port1, port2} = new MessageChannel();
+      window.picker = port2;
+      port2.onmessage = ({data}) => {
+        if (data.type === "request") window.selected = data.files.length;
+      };
+      port2.postMessage({type: "ready"});
+      return port1;
+    };
+  });
+  await writer.f.locator(".composer-modal .epix-attach").click();
+  await writer.f.waitForFunction(() => window.selected === 0);
+  await writer.f.locator(".composer-submit").click();
+  assert.equal(await composer.inputValue(), initial);
+  await writer.f.evaluate(file => picker.postMessage({type: "result", links: ["epix://" + file]}), file);
+  const body = initial + "\nepix://" + file;
+  await writer.f.waitForFunction(body => Page.composer.field_post.attrs.value === body, body);
   assert.equal(await composer.inputValue(), body);
+  assert.ok(!network.get(target + "/data/users/alice.epix/posts.json").post.some(entry => entry.body === body));
   await writer.f.locator(".composer-submit").click();
   const post = client => client.f.locator(".post-list .post").filter({ hasText: "At the summit" }).first();
   await post(writer).locator("img.lockr-picture").waitFor();
@@ -505,7 +525,12 @@ async function run(browser) {
   console.log("Passed live desktop delivery with pending scroll and profile requests");
   const post = (c) => c.f.locator(".post-list .post").filter({ hasText: "Upper loop is clear" }).first();
   await post(b).locator("a.added").first().click();
-  await b.f.locator(".thread .comment-create textarea").first().fill("Is it muddy?");
+  const box = b.f.locator(".thread .comment-create").first();
+  await box.locator(".epix-attach").waitFor();
+  await box.locator("textarea").fill("Is it muddy?");
+  const field = await box.locator("textarea").boundingBox();
+  const action = await box.locator(".button-submit").boundingBox();
+  assert.ok(Math.abs(action.y + action.height / 2 - field.y - field.height / 2) < 2);
   assert.ok(await b.f.evaluate(() => {
     const feed = Page.content_feed;
     return [feed.post_list, feed.activity_list, feed.new_user_list, feed.suggested_user_list]
@@ -520,6 +545,7 @@ async function run(browser) {
   const reply = a.f.locator(".comment").filter({ hasText: "Is it muddy?" }).first();
   await reply.locator(".icon-reply").click();
   await reply.locator("textarea").fill("Dry today.");
+  assert.equal(await reply.locator(".epix-attach").count(), 1);
   await expectLive(b, () => reply.locator(".button-submit").click(),
     b.f.locator(".thread .nested").filter({ hasText: "Dry today." }));
   console.log("Passed live phone-width reply delivery before reload");

@@ -227,6 +227,12 @@ directory, and open the corresponding fixture with `?source=before` or
 
 ### Share files and films
 
+Choose **Attach from Lockr** in the editor to select existing files. You
+can also drop files or paste a screenshot into the draft. Choose the
+destination in Lockr and review the file permissions before uploading.
+When the links appear, review the draft before posting or replying.
+Cancel a pending attachment to keep editing without it.
+
 Paste a copied xID picture or Lockr file address into a post, comment
 or reply. Epix Post converts the body link to `epix://` before signing.
 With Data saver on, select **Show image** to load an inline xID picture.

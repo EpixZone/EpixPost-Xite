@@ -25,6 +25,7 @@
     }
 
     handleCancelClick() {
+      if (this.field_edit?.node) window.SharedFiles?.cancelAttachments?.(this.field_edit.node);
       this.editing = false;
       return false;
     }
@@ -38,6 +39,7 @@
     }
 
     handleSaveClick() {
+      if (window.SharedFiles?.attachmentsPending?.(this.field_edit.node)) return false;
       this.field_edit.loading = true;
       this.handleSave(this.field_edit.attrs.value, (res) => {
         this.field_edit.loading = false;

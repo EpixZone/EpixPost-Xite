@@ -1,7 +1,9 @@
 (function() {
 
   // The composer, reply boxes and edit fields are created on demand.
-  window.SharedFiles?.installPaste(document, ".composer-modal textarea.postfield, .post textarea.autosize");
+  const bodyEditors = ".composer-modal textarea.postfield, .post textarea.autosize";
+  window.SharedFiles?.installPaste(document, bodyEditors);
+  window.SharedFiles?.installAttachments?.(document, bodyEditors);
 
   // Maquette runs afterUpdate even when the HTML has not changed. Leave an
   // active player or retry button alone across unrelated feed updates.
@@ -249,6 +251,7 @@
     // pending row (renderPendingComment) until its db row arrives, and the
     // publish outcome lands on the row instead of only as a late toast.
     submitComment(field, reply_to, cb) {
+      if (window.SharedFiles?.attachmentsPending?.(field.node)) return;
       var body = field.attrs.value;
       if (field.loading || !body || !body.trim()) {
         return;
@@ -264,6 +267,7 @@
         // (AnonUser answers false after its own "you need a profile" note.)
         var ok = res === "ok";
         if (ok) {
+          window.SharedFiles?.cancelAttachments?.(field.node);
           field.setValue("");
           // A profile switch can complete while the write is in flight.
           if (Page.user && Page.user.auth_address === user.auth_address) {
@@ -543,6 +547,7 @@
           title_submit: _("Reply")
         });
         state.handleReplyClick = () => {
+          if (state.open && state.field.node) window.SharedFiles?.cancelAttachments?.(state.field.node);
           state.open = !state.open;
           Page.projector.scheduleRender();
           if (state.open) {

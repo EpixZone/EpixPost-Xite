@@ -168,6 +168,7 @@
     }
 
     route(query, commentTop, restoring = false) {
+      window.SharedFiles?.cancelAttachments?.(document);
       var changed, content;
       this.reply_anchor = null;
       this.params = Text.queryParse(query);
@@ -949,6 +950,7 @@
         this.user.updateInfo(done);
       };
       if (this.user_identity !== identity) {
+        window.SharedFiles?.cancelAttachments?.(document);
         this.user_identity_generation = (this.user_identity_generation || 0) + 1;
         this.user_identity = identity;
         this.saved_post_edits = null;

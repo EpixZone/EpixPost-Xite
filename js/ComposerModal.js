@@ -83,6 +83,7 @@
     }
 
     close() {
+      if (this.draft?.field.node) window.SharedFiles?.cancelAttachments?.(this.draft.field.node);
       this.visible = false;
       Page.projector.scheduleRender();
     }
@@ -187,7 +188,8 @@
 
     handlePostSubmit() {
       const draft = this.draft;
-      if (!this.visible || draft.field.loading || !PostRemoval.notify(draft.hub)) return false;
+      if (!this.visible || draft.field.loading || window.SharedFiles?.attachmentsPending?.(draft.field.node)) return false;
+      if (!PostRemoval.notify(draft.hub)) return false;
       const user = this.getPostUser();
       if (!user) {
         draft.error = _("The account or hub changed. Check your selection and try again.");
