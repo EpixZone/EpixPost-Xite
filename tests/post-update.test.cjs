@@ -535,6 +535,9 @@ test("Markdown defers local Lockr pictures and file links to the viewer without 
   assert.ok(html.includes(`<a href="${file}">file</a>`));
   assert.ok(html.includes("<code>![other](https://example.com/a.png)</code>"));
   assert.doesNotMatch(html, /<img|localhost/);
+  const passwordLink = file + "&share=v1." + "A".repeat(118);
+  const privateFile = Text.renderMarked("![Private](" + passwordLink + ")");
+  assert.ok(privateFile.includes('<a href="' + passwordLink + '">Private</a>'));
 });
 
 test("an author's editor shows raw text and restores the Data saver preview when closed", () => {

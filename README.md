@@ -225,7 +225,7 @@ an `EpixPost-before` directory next to this repository, serve their parent
 directory, and open the corresponding fixture with `?source=before` or
 `?source=after`.
 
-### Share a file from Epix Lockr
+### Share files and films
 
 Paste a copied xID picture or Lockr file address into a post, comment
 or reply. Epix Post converts the body link to `epix://` before signing.
@@ -235,16 +235,23 @@ The reader uses their own EpixNet port. Signed xID pictures load on demand
 and stay pinned to the copied revision. Code examples and other URLs keep
 their original text.
 
-For other files, **Show** requests read permission for the source
+For other Lockr files, **Show** requests read permission for the source
 Lockr. After approval, the viewer checks the manifest, catalog and selected
-public file. It supports images, audio, video and PDFs. Use **Open source lockr**
-for encrypted files. Sharing a link never shares decryption keys.
+public file. It supports images, audio, video and PDFs. Use **Open in Lockr**
+for encrypted files. Keep password links private and send the password
+separately.
 
-The [EpixFiles viewer](https://github.com/EpixZone/epixframe) also supports
-signed media from other Xites. Visible previews reopen when the read grant,
-file and any required viewer are already on the node. Missing files stay
-behind **Show**. Reopening never downloads missing content or asks
-for access. Only the configured xID photo slot can load without a grant.
+Paste a DeFlix film link (`epix://<address>/?Watch/<id>`) or a signed
+media link from another Xite (`epix://<address>/<path>?sha512=<digest>`).
+You can also paste the local URL from your browser. Choose **Show** and
+approve the source Xite to start streaming. For a film link,
+**Open source Xite** takes you to the original film page.
+
+The [EpixFiles viewer](https://github.com/EpixZone/epixframe) reopens
+visible previews when the read grant, file and any required viewer are
+already on the node. Missing files stay behind **Show**. Reopening never
+downloads missing content or asks for access. Only the configured xID
+photo slot can load without a grant.
 See `js/utils/SharedFiles.js` for the integration.
 Data saver keeps all previews manual.
 

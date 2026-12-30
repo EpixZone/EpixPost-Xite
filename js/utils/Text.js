@@ -2,7 +2,7 @@
   class MarkedRenderer extends marked.Renderer {
     image(href, title, text) {
       // Marked escapes the caption. Only the viewer can fetch the file.
-      if (window.SharedFiles?.accepts(href)) {
+      if (window.SharedFiles?.acceptsLink(href)) {
         return `<a href="${href}">${text || href}</a>`;
       }
       const literal = href.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
