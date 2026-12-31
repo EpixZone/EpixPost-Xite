@@ -99,14 +99,16 @@
       }
     }
 
-    handleAccountRailClick() {
+    handleAccountRailClick(event) {
+      if (event && event.button === 2) return;
       this.buildAccountMenu(this.menu_account_rail);
       this.menu_account_rail.toggle();
       Page.projector.scheduleRender();
       return false;
     }
 
-    handleAccountTopClick() {
+    handleAccountTopClick(event) {
+      if (event && event.button === 2) return;
       this.buildAccountMenu(this.menu_account_top);
       this.menu_account_top.toggle();
       Page.projector.scheduleRender();

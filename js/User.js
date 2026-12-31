@@ -4,6 +4,29 @@
     EpixAvatar.bind(element, props.key, Number(props["data-avatar-size"]), { background: true });
   }
 
+  function bindLockrPhoto(image, options, selector, props) {
+    EpixAvatar.bind(image, props.key, Number(props["data-avatar-size"]));
+  }
+
+  function updatePhotoFallback(event) {
+    var avatar = event.target.parentElement;
+    if (avatar) avatar.toggleAttribute("data-avatar-missing", event.type === "error");
+  }
+
+  function lockrPhoto(url, size) {
+    return h("img", {
+      key: url, alt: "", "data-avatar-size": String(size),
+      afterCreate: bindLockrPhoto, afterUpdate: bindLockrPhoto,
+      onerror: updatePhotoFallback, onload: updatePhotoFallback
+    });
+  }
+
+  // Normalize only authored text, before recordSign. Leave signed history,
+  // attachment metadata, and migrations unchanged.
+  function portableBody(body) {
+    return typeof body === "string" && window.SharedFiles ? window.SharedFiles.portableText(body) : body;
+  }
+
   class User {
     constructor(row, item_list) {
       this.item_list = item_list;
@@ -395,7 +418,7 @@
       const record = {
         post_id: anchor.post_id, nonce: anchor.nonce, date_added: anchor.date_added,
         clock: Math.max(latest.clock + 1, Date.now()), supersedes: latest.clock,
-        deleted: changes.deleted === true, body: changes.deleted ? "" : changes.body ?? latest.body
+        deleted: changes.deleted === true, body: changes.deleted ? "" : portableBody(changes.body) ?? latest.body
       };
       if (anchor.comment_id !== undefined) {
         record.comment_id = anchor.comment_id;
@@ -484,6 +507,7 @@
         // Each source owns its DOM node. A late thumbnail reply cannot paint
         // a locally uploaded avatar or a removed hub's fallback.
         attrs.key = avatar_url;
+        if (EpixAvatar.isLockr(avatar_url)) return h(selector, attrs, [lockrPhoto(avatar_url, size)]);
         attrs["data-avatar-size"] = String(size);
         attrs.afterCreate = bindXidAvatar;
         attrs.afterUpdate = bindXidAvatar;
@@ -624,7 +648,7 @@
         "deleted": false,
         "comment_id": Date.now(),
         "post_uri": post_uri,
-        "body": body,
+        "body": portableBody(body),
         "date_added": Time.timestamp()
       };
       if (reply_to) {
@@ -869,7 +893,7 @@
         "clock": Date.now(),
         "supersedes": 0,
         "deleted": false,
-        "body": body,
+        "body": portableBody(body),
         "date_added": Time.timestamp()
       };
       if (meta) {

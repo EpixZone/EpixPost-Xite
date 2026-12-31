@@ -225,11 +225,80 @@ an `EpixPost-before` directory next to this repository, serve their parent
 directory, and open the corresponding fixture with `?source=before` or
 `?source=after`.
 
+### Share files and films
+
+Choose **Attach from Lockr** in the editor to select existing files. You
+can also drop files or paste a screenshot into the draft. Choose the
+destination in Lockr and review the file permissions before uploading.
+When the links appear, review the draft before posting or replying.
+Cancel a pending attachment to keep editing without it.
+
+Thumbnail creation is off by default. In **Review attachments**, check
+**Create thumbnails for these images and videos** for this batch only.
+For a shared public file, choose **…** then **Show thumbnail** to view
+the small image or video poster. Unlock private thumbnails in Lockr.
+
+Paste a copied xID picture or Lockr file address into a post, comment
+or reply. Epix Post converts the body link to `epix://` before signing.
+With Data saver on, select **Show image** to load an inline xID picture.
+
+The reader uses their own EpixNet port. Signed xID pictures load on demand
+and stay pinned to the copied revision. Code examples and other URLs keep
+their original text.
+
+For other Lockr files, **Show** requests read permission for the source
+Lockr. After approval, the viewer checks the manifest, catalog and selected
+public file. It supports images, audio, video and PDFs. Use **Open in Lockr**
+for encrypted files. Keep password links private and send the password
+separately.
+
+Paste a DeFlix film link (`epix://<address>/?Watch/<id>`) or a signed
+media link from another Xite (`epix://<address>/<path>?sha512=<digest>`).
+You can also paste the local URL from your browser. Choose **Show** and
+approve the source Xite to start streaming. For a film link,
+**Open source Xite** takes you to the original film page.
+
+The [EpixFiles viewer](https://github.com/EpixZone/epixframe) reopens
+visible previews when the read grant, file and any required viewer are
+already on the node. Missing files stay behind **Show**. Reopening never
+downloads missing content or asks for access. Only the configured xID
+photo slot can load without a grant.
+See `js/utils/SharedFiles.js` for the integration.
+Data saver keeps all previews manual.
+
+Choose **Show** for images, audio, video and PDFs. **Download** saves a ZIP
+through the browser. For a Lockr ID, a filename in the Markdown link title
+can suggest an icon before access is granted. The signed catalog determines
+the file type. Opening the page never saves an archive.
+
+Choose **…** then **Open source lockr** to open that file in the owner's
+Lockr. A personal Lockr is an independent clone of the template. Only the
+owner sees file management controls. For ordinary signed paths and user
+slots, **Open source Xite** opens the publishing Xite.
+
+**×** closes the preview. For optional downloads, EpixNet asks before
+removing the local copy. Dismiss the prompt to keep it. Leaving the page
+keeps your downloads.
+
+Select the signal bars on an audio or video player to see downloaded
+chunks, buffering, speed and peer details.
+
+Include `js/lib/epix-files.js`, `js/utils/SharedFiles.js` and
+`lockr-worker.js` when signing a release. Keep the worker local so it
+can serve ranges from this Xite. Only PDFs need the optional Epix Lockr
+Xite declared in `content.json`. EpixNet asks before downloading it.
+The viewer loads three [pinned scripts from Epix Lockr](https://github.com/EpixZone/EpixLockr-Xite/blob/3d73aba10d6df2527fcb6f74e19415023ac2f9f8/docs/shared-viewer.md)
+from the installed copy. Update the address and all three hashes together
+when changing releases.
+
 ### Updating the avatar helper
 
-The local copy of `js/lib/epix-avatar.js` adds a bounded thumbnail cache scoped
-to the active account. When importing a new version from EpixNet, preserve that
-behavior and rerun the profile avatar and navigation tests.
+The shared `js/lib/epix-avatar.js` helper reads a public xID Lockr picture
+through EpixNet when its card becomes visible. Multiple cards reuse the same
+picture until its revision changes or the account cache expires. A missing
+picture uses the local default. Ordinary web avatars and hub photos keep
+their existing display paths. Rerun the profile avatar and navigation tests
+when updating the helper from EpixNet.
 
 ### Publishing this update
 
