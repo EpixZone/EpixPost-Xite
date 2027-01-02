@@ -445,9 +445,10 @@ async function checkPortableLinks(writer, reader) {
   await writer.f.locator(".composer-modal .hub-select").selectOption(target);
   await composer.focus();
   await composer.evaluate((field, text) => {
-    const clipboardData = new DataTransfer();
-    clipboardData.setData("text/plain", text);
-    field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    // Firefox creates its own clipboard data for synthetic paste events.
+    const paste = new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+    paste.clipboardData.setData("text/plain", text);
+    field.dispatchEvent(paste);
   }, "At the summit " + sender + path);
   const initial = "At the summit epix://" + path;
   assert.equal(await composer.inputValue(), initial);

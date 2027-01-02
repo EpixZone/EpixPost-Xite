@@ -53,6 +53,7 @@ window.Page = {
   user: { auth_address: "alice", hub: "hub", likes: {}, comment_likes: {},
     renderAvatar: () => h("div.avatar.letter", "A"),
     editPost(id, changes, cb) { cb("ok", { body: changes.body, clock: Date.now() }); } },
+  getXidDisplayName: (address, name) => name || address,
   returnFalse: () => false, handleLinkClick: () => false,
   cmd(name, params, cb) {
     if (name === "feedListFollow") cb({});
@@ -134,6 +135,48 @@ async function previewButtons() {
   checkEditorButtons(posts[0].editable_body.field_edit.node.parentNode, "Preview");
 }
 
+async function checkCommentControls() {
+  const post = posts[0];
+  post.item_list.thread_mode = true;
+  post.item_list.focus_uri = "alice_2";
+  post.row.comments = [
+    { comment_id: 1, directory: "data/users/bob", date_added: 1790700000, body: "Original comment" },
+    { comment_id: 2, directory: "data/users/alice", date_added: 1790700001, reply_to: "bob_1",
+      body: "This is my reply. Its first line can run all the way across the comment." }
+  ];
+  Page.projector.scheduleRender();
+  await wait();
+  const own = document.getElementById("alice_2");
+  const edit = own.querySelector(".icon-edit");
+  const box = edit.getBoundingClientRect();
+  const body = own.querySelector(".body").getBoundingClientRect();
+  check("Own comment shows a named edit control without hover",
+    getComputedStyle(edit).opacity === "1" && edit.getAttribute("aria-label") === _("Edit"));
+  check("The edit control has space beside the comment", box.left >= body.right);
+  if (touchSimulation || matchMedia("(pointer: coarse)").matches) {
+    check("The edit control has a touch target", box.width >= 44 && box.height >= 44);
+  }
+  check("Another user's comment has no edit control", !document.querySelector("#bob_1 .icon-edit"));
+  click(edit);
+  await wait();
+  check("Editing opens the comment field", !!own.querySelector(".editable.editing textarea"));
+  click(own.querySelector('[href="#Cancel"]'));
+  await wait();
+  click(own.querySelector(".icon-reply"));
+  await wait();
+  const field = own.querySelector(".reply-create textarea");
+  for (const value of ["", "One\nTwo\nThree\nFour"]) {
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait();
+    const input = field.getBoundingClientRect();
+    const action = own.querySelector(".reply-create .button-submit").getBoundingClientRect();
+    const delta = Math.abs((input.top + input.bottom - action.top - action.bottom) / 2);
+    check("Nested Reply is centered in a " + (value ? "multiline" : "single-line") + " field",
+      delta <= 1, "offset=" + delta.toFixed(2) + "px");
+  }
+}
+
 async function run() {
   applyTouchRules();
   await wait();
@@ -177,6 +220,7 @@ async function run() {
     click(document.querySelector(".composer-close"));
     await wait();
   }
+  await checkCommentControls();
 }
 const preview = new URLSearchParams(location.search).get("preview") === "buttons";
 (preview ? previewButtons() : run()).catch(error => check("Fixture completed without errors", false, error.stack || String(error))).finally(() => {
