@@ -10,6 +10,8 @@ function fixture() {
   const context = vm.createContext({
     window: { EpixFrame: class {} },
     maquette: { h() {} },
+    h: (tag, props, children) => ({tag, props, children}),
+    Animation: {},
     LogMixin: { log() {}, logStart() {}, logEnd() {} },
     Text: { fileEncode: JSON.stringify },
     Time: { timestamp: () => 100 },
@@ -342,6 +344,101 @@ test("following updates the button on write and refreshes the signed feed after 
   assert.equal(refreshes, 0);
   take("sitePublish").cb("ok");
   assert.equal(refreshes, 1);
+});
+
+function savedFollows(...addresses) {
+  const f = fixture();
+  const {Page, User, take} = f;
+  const hub = "default-hub";
+  const follow = addresses.map((auth_address, i) => ({
+    follow_id: i + 1, hub, auth_address, user_name: "display name", date_added: 90 + i
+  }));
+  Page.user = new User({hub, auth_address: "alice.epix", json_id: 7});
+  Page.user.updateInfo();
+  take("dbQuery").cb(follow.map(row => ({...row, json_id: 7})));
+  take("dbQuery").cb([]);
+  take("dbQuery").cb([]);
+  const target = new User({hub, auth_address: "bob.epix"});
+  target.renderAvatar = () => null;
+  return {...f, target, data: {follow, next_follow_id: follow.length + 1}};
+}
+
+test("followed cards distinguish Unfollow from the plus on both lists and grids", () => {
+  const {target} = savedFollows("bob.epix");
+  const {target: other} = savedFollows("cara.epix");
+  for (const type of ["normal", "grid"]) {
+    const button = target.renderList(type).children[0];
+    assert.equal(button.props.title, "Unfollow");
+    assert.equal(button.children, "✓");
+    assert.equal(other.renderList(type).children[0].children, "+");
+  }
+});
+
+test("a saved address and its resolved xID are one follow on the same hub", () => {
+  const {target, take, Page, User, resolveXid, data} = savedFollows("cara.epix", "epix1bob");
+  resolveXid("bob");
+  assert.ok(target.isFollowed());
+  assert.ok(new User({hub: target.hub, auth_address: "epix1bob"}).isFollowed());
+  assert.ok(!new User({hub: "other-hub", auth_address: "bob.epix"}).isFollowed());
+  assert.deepEqual(Object.keys(Page.user.followed_users), ["default-hub/cara.epix", "default-hub/bob.epix"]);
+  const otherHub = {...data.follow[1], follow_id: 3, hub: "other-hub"};
+  data.follow.push(otherHub, {...data.follow[1], follow_id: 4, auth_address: "bob.epix"});
+  target.handleFollowClick();
+  take("fileGet").cb(JSON.stringify(data));
+  const write = take("fileWrite");
+  assert.deepEqual(JSON.parse(write.params[1]).follow, [data.follow[0], otherHub]);
+  write.cb("ok");
+  assert.ok(!target.isFollowed());
+});
+
+test("address lookups respect the node batch limit and keep unresolved or inactive links separate", () => {
+  const addresses = Array.from({length: 51}, (_, i) => "epix1user" + i);
+  const {Page, target, take} = savedFollows(...addresses);
+  const batch = take("xidResolveBatch");
+  assert.deepEqual([...batch.params[0]], addresses.slice(0, 50));
+  batch.cb({epix1user0: {name: "bob", tld: "epix", active: false}, epix1user1: null});
+  const last = take("xidResolveBatch");
+  assert.deepEqual([...last.params[0]], [addresses[50]]);
+  last.cb({epix1user50: {name: "cara", tld: "epix", active: true}});
+  assert.ok(!target.isFollowed());
+  assert.ok(Page.user.followed_users["default-hub/epix1user0"]);
+  assert.ok(Page.user.followed_users["default-hub/epix1user1"]);
+  assert.ok(Page.user.followed_users["default-hub/cara.epix"]);
+});
+
+test("a second click and a late read after an account change cannot modify follows", () => {
+  const {target, Page, take, calls, data} = savedFollows("bob.epix");
+  target.handleFollowClick();
+  target.handleFollowClick();
+  Page.user = null;
+  take("fileGet").cb(JSON.stringify(data));
+  assert.deepEqual(calls, []);
+  assert.equal(target.submitting_follow, false);
+});
+
+test("an outdated follow button never removes another follow or adds a duplicate", () => {
+  for (const saved of [true, false]) {
+    const {target, data, take, calls} = savedFollows("cara.epix", saved ? "bob.epix" : "dice.epix");
+    data.follow[1].auth_address = saved ? "dice.epix" : "bob.epix";
+    target.handleFollowClick();
+    take("fileGet").cb(JSON.stringify(data));
+    assert.equal(calls.some(call => call.command === "fileWrite"), false);
+    assert.equal(Boolean(target.isFollowed()), !saved);
+    assert.equal(target.submitting_follow, false);
+  }
+});
+
+test("a failed follow write keeps the saved state and allows a retry", () => {
+  const {target, data, take} = savedFollows("bob.epix");
+  target.handleFollowClick();
+  take("fileGet").cb(JSON.stringify(data));
+  take("fileWrite").cb({error: "write failed"});
+  assert.ok(target.isFollowed());
+  assert.equal(target.submitting_follow, false);
+  target.handleFollowClick();
+  take("fileGet").cb(null);
+  assert.ok(target.isFollowed());
+  assert.equal(target.submitting_follow, false);
 });
 
 test("automatic profile creation waits for a verified complete hub, even after its manifest arrives", () => {

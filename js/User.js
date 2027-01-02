@@ -27,6 +27,30 @@
     return typeof body === "string" && window.SharedFiles ? window.SharedFiles.portableText(body) : body;
   }
 
+  // Older profile links used a linked address instead of the xID directory.
+  // Only the node's lookup can associate the two, never the display name.
+  function followDirectory(address) {
+    const profile = Page.xid_profiles?.[address];
+    if (profile?.name && profile.tld && profile.active !== false) return profile.name + "." + profile.tld;
+    return address;
+  }
+
+  function followKey(row) {
+    return row.hub + "/" + followDirectory(row.auth_address);
+  }
+
+  function resolveFollows(rows, done) {
+    const visible = rows.filter(row => row?.auth_address && PostRemoval.allowed(row.hub));
+    const pending = [...new Set(visible.map(row => row.auth_address)
+      .filter(address => /^epix1[a-z0-9]+$/.test(address) && !Page.xid_profiles[address]))];
+    // xidResolveBatch accepts at most 50 addresses per request.
+    const next = () => {
+      if (!pending.length) return done(Object.fromEntries(visible.map(row => [followKey(row), row])));
+      Page.resolveXidProfiles(pending.splice(0, 50), next);
+    };
+    next();
+  }
+
   class User {
     constructor(row, item_list) {
       this.item_list = item_list;
@@ -155,13 +179,10 @@
       p_comment_likes = new Deferred();
       p_followed_users = new Deferred();
       Page.cmd("dbQuery", ["SELECT * FROM follow WHERE json_id = " + this.row.json_id], (res) => {
-        var j, len, row;
-        this.followed_users = {};
-        for (j = 0, len = res.length; j < len; j++) {
-          row = res[j];
-          this.followed_users[row.hub + "/" + row.auth_address] = row;
-        }
-        return p_followed_users.resolve();
+        resolveFollows(Array.isArray(res) ? res : [], follows => {
+          this.followed_users = follows;
+          p_followed_users.resolve();
+        });
       });
       user_dir = this.getDirectory();
       Page.cmd("dbQuery", ["SELECT post_like.* FROM json LEFT JOIN post_like USING (json_id) WHERE directory = 'data/users/" + user_dir + "' AND post_uri IS NOT NULL"], (res) => {
@@ -191,7 +212,8 @@
     }
 
     isFollowed() {
-      return Page.user.followed_users[this.hub + "/" + this.auth_address];
+      const key = Page.user.hub ? followKey(this) : this.hub + "/" + this.auth_address;
+      return Boolean(Page.user.followed_users[key]);
     }
 
     isSeeding() {
@@ -922,68 +944,56 @@
     }
 
     followUser(hub, auth_address, user_name, cb) {
-      if (cb == null) {
-        cb = null;
-      }
-      this.log("Following", hub, auth_address);
       this.download();
-      return this.getData(this.hub, (data) => {
-        var follow_row;
-        follow_row = {
-          "follow_id": data.next_follow_id,
-          "hub": hub,
-          "auth_address": auth_address,
-          "user_name": user_name,
-          "date_added": Time.timestamp()
-        };
-        data.follow.push(follow_row);
-        this.followed_users[hub + "/" + auth_address] = true;
-        data.next_follow_id += 1;
-        this.save(data, this.hub, (res) => {
-          if (cb) {
-            return cb(res);
-          }
-        });
-        return Page.needSite(hub);
-      });
+      return this.changeFollow({hub, auth_address, user_name}, true, cb);
     }
 
     unfollowUser(hub, auth_address, cb) {
-      if (cb == null) {
-        cb = null;
-      }
-      this.log("UnFollowing", hub, auth_address);
-      delete this.followed_users[hub + "/" + auth_address];
-      return this.getData(this.hub, (data) => {
-        var follow, follow_index, i, j, len, ref;
-        ref = data.follow;
-        for (i = j = 0, len = ref.length; j < len; i = ++j) {
-          follow = ref[i];
-          if (follow.hub === hub && follow.auth_address === auth_address) {
-            follow_index = i;
-          }
-        }
-        data.follow.splice(follow_index, 1);
-        return this.save(data, this.hub, (res) => {
-          if (cb) {
-            return cb(res);
-          }
-        });
-      });
+      return this.changeFollow({hub, auth_address}, false, cb);
     }
 
-    handleFollowClick(e) {
-      this.submitting_follow = true;
-      if (!this.isFollowed()) {
-        Page.user.followUser(this.hub, this.auth_address, this.row.user_name, (res) => {
-          this.submitting_follow = false;
-          return Page.projector.scheduleRender();
+    changeFollow(target, following, cb) {
+      const current = () => Page.user === this;
+      const failed = () => cb?.(false);
+      return this.getData(this.hub, data => {
+        if (!Array.isArray(data.follow)) return failed();
+        resolveFollows(data.follow, follows => {
+          if (!current() || !PostRemoval.allowed(target.hub)) return failed();
+          const key = followKey(target);
+          const done = result => {
+            if (result === "ok") this.followed_users = follows;
+            cb?.(result);
+          };
+          // A different device can change the file after the index was read.
+          if (Boolean(follows[key]) === following) return done("ok");
+          if (following) {
+            const row = {...target, auth_address: followDirectory(target.auth_address),
+              follow_id: data.next_follow_id, date_added: Time.timestamp()};
+            data.next_follow_id += 1;
+            data.follow.push(row);
+            follows[key] = row;
+            Page.needSite(target.hub);
+          } else {
+            data.follow = data.follow.filter(row => !row || followKey(row) !== key);
+            delete follows[key];
+          }
+          this.save(data, this.hub, done, null, current);
         });
-      } else {
-        Page.user.unfollowUser(this.hub, this.auth_address, (res) => {
+      }, failed);
+    }
+
+    handleFollowClick() {
+      if (!this.submitting_follow) {
+        this.submitting_follow = true;
+        const complete = () => {
           this.submitting_follow = false;
-          return Page.projector.scheduleRender();
-        });
+          Page.projector.scheduleRender();
+        };
+        if (this.isFollowed()) {
+          Page.user.unfollowUser(this.hub, this.auth_address, complete);
+        } else {
+          Page.user.followUser(this.hub, this.auth_address, this.row.user_name, complete);
+        }
       }
       return false;
     }
@@ -1011,17 +1021,24 @@
       return Page.navigate(this.getLink());
     }
 
+    renderFollowButton(link, followed) {
+      const title = followed ? _("Unfollow") : _("Follow");
+      return h("a.button.button-follow", {
+        href: link,
+        onclick: this.handleFollowClick,
+        title,
+        "aria-label": title,
+        classes: {loading: this.submitting_follow}
+      }, followed ? "✓" : "+");
+    }
+
     // Compact centered card for the Users page grid. list_type is the
     // UserList type ("active", "suggested", ...) the card is rendered in.
     renderGridCard(list_type) {
       if (!PostRemoval.allowed(this.hub)) return null;
-      var intro, link, meta, name, title;
+      var intro, link, meta, name;
       link = this.getLink();
-      if (this.isFollowed()) {
-        title = _("Unfollow");
-      } else {
-        title = _("Follow");
-      }
+      const followed = this.isFollowed();
       name = this.getDisplayName();
       // The "active" query counts the user's posts from the last 7 days; the
       // other user list queries have no date_added column (json table), so
@@ -1037,19 +1054,12 @@
       return h("div.user.card.grid", {
         key: this.hub + "/" + this.auth_address,
         classes: {
-          followed: this.isFollowed(),
+          followed,
           notseeding: !this.isSeeding()
         },
         onclick: this.handleCardClick
       }, [
-        h("a.button.button-follow", {
-          href: link,
-          onclick: this.handleFollowClick,
-          title: title,
-          classes: {
-            loading: this.submitting_follow
-          }
-        }, "+"), this.renderAvatar({
+        this.renderFollowButton(link, followed), this.renderAvatar({
           href: link,
           onclick: Page.handleLinkClick
         }, 56), h("a.name.link", {
@@ -1067,7 +1077,7 @@
 
     renderList(type, list_type) {
       if (!PostRemoval.allowed(this.hub)) return null;
-      var followed, link, seeding, title;
+      var followed, link, seeding;
       if (type == null) {
         type = "normal";
       }
@@ -1080,11 +1090,6 @@
       link = this.getLink();
       followed = this.isFollowed();
       seeding = this.isSeeding();
-      if (followed) {
-        title = _("Unfollow");
-      } else {
-        title = _("Follow");
-      }
       return h("div.user", {
         key: this.hub + "/" + this.auth_address,
         classes: {
@@ -1094,14 +1099,7 @@
         enterAnimation: Animation.slideDown,
         exitAnimation: Animation.slideUp
       }, [
-        h("a.button.button-follow", {
-          href: link,
-          onclick: this.handleFollowClick,
-          title: title,
-          classes: {
-            loading: this.submitting_follow
-          }
-        }, "+"), h("a", {
+        this.renderFollowButton(link, followed), h("a", {
           href: link,
           onclick: Page.handleLinkClick
         }, this.renderAvatar()), h("div.nameline", [
