@@ -304,9 +304,9 @@
         if (required && !this.hasHybridProof(signed)) {
           return cb({error: _("Missing or incomplete ML-DSA proof. Please update EpixNet.")});
         }
-        if (!signed.epix_record_proof && !Page.legacySigningNotice) {
-          Page.legacySigningNotice = true;
-          Page.cmd("wrapperNotification", ["info", _("This node signs records with secp256k1 only. Update EpixNet for hybrid signatures.")]);
+        if (!signed.epix_record_proof && !Page.classicalSigningNotice) {
+          Page.classicalSigningNotice = true;
+          Page.cmd("wrapperNotification", ["info", _("This record was signed with secp256k1 only. The hub sets the signing policy for posts and comments.")]);
         }
         return cb(signed);
       });

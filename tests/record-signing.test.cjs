@@ -73,6 +73,7 @@ test("new posts and replies bind the selected hub, independent of the app's addr
   const post = setup();
   post.user.post("Home", {magnet: "link"});
   assert.equal(post.check(home, "posts.json").meta, '{"magnet":"link"}');
+  assert.deepEqual(post.notices, []);
   const reply = setup();
   reply.user.comment(other, comment.post_uri, "🌐", null, comment.reply_to);
   assert.equal(reply.check(other, "comments.json").reply_to, comment.reply_to);
@@ -167,17 +168,26 @@ for (const [reason, change] of [
   });
 }
 
-test("older nodes warn once and cannot downgrade an existing proof or a hub requirement", () => {
-  const h = setup({legacy: true, existing: [signedRecord([topic, "path", home], author)]});
+test("a classical signature describes the record, even on a hybrid-capable node", () => {
+  const h = setup({legacy: true});
+  h.page.server_info = {version: "0.7.10", xid_record_edits: true};
+  h.page.merged_sites[home].content.epix_publisher = {v: 1};
   h.user.comment(home, "bob.epix_5", "One");
   h.user.comment(home, "bob.epix_5", "Two");
   assert.equal(h.notices.length, 1);
-  assert.match(h.notices[0][1], /secp256k1 only/);
+  assert.match(h.notices[0][1], /this record.*secp256k1 only/i);
+  assert.doesNotMatch(h.notices[0][1], /this node|update EpixNet/i);
+  assert.equal(h.writes.length, 2);
+  assert.equal(h.published.length, 2);
+});
+
+test("classical signatures cannot downgrade an existing proof or a hub requirement", () => {
+  const h = setup({legacy: true, existing: [signedRecord([topic, "path", home], author)]});
   h.user.editPost(topic.post_id, {deleted: true});
   h.page.merged_sites[other].content.epix_record_keys = {};
   h.user.comment(other, "bob.epix_5", "Three");
-  assert.equal(h.writes.length, 2);
-  assert.equal(h.published.length, 2);
+  assert.deepEqual(h.writes, []);
+  assert.deepEqual(h.published, []);
 });
 
 test("quota errors on a reaction preserve the previous state and block publication", () => {

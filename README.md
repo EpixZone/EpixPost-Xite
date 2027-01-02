@@ -68,11 +68,18 @@ a reply is signed for `data/users/alice.epix/comments.json` on the selected
 hub. The merger prefix is used only for file operations and publication.
 Edits, deletions and imports from older profiles use the same rules.
 
-When EpixNet advertises `serverInfo.hybrid_record_signing`, Epix Post requires
-the returned ML-DSA-65 proof alongside the secp256k1 signature. A hub with
-an explicit signing roster also requires both. Older nodes with file-bound
-classical signing can still write classical records with a notice. Epix Post
-refuses to downgrade an existing hybrid record or retry an unscoped signature.
+The destination hub sets the signing policy for user records. Enabling
+hybrid publishing on the app or hub signs its own manifest. To require
+hybrid signatures on user records, the hub owner must also
+[enroll record signers](https://github.com/EpixZone/EpixNet/blob/main/docs/hybrid-publishing.md#protect-attributed-merge-records)
+in the hub's `epix_record_keys` roster. Migrate existing records first.
+A strict roster rejects older records without proofs and excludes unlisted signers.
+
+Epix Post requires an ML-DSA-65 proof alongside the secp256k1 signature
+when the hub has a roster or the node advertises `serverInfo.hybrid_record_signing`.
+Otherwise even a hybrid-capable node can sign a record with secp256k1 alone.
+Epix Post shows a one-time notice for that record. It refuses to downgrade
+an existing hybrid record or retry an unscoped signature.
 
 Hybrid proofs add roughly 7 KiB per record, including edits and deletions.
 Hub owners can review the per-collection `merge_files` limits in
