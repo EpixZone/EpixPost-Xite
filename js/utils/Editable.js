@@ -60,7 +60,9 @@
           h("a.button.button-submit.button-small", { href: "#Save", onclick: this.handleSaveClick }, "Save")
         ));
       } else {
-        return h("div.editable", { enterAnimation: Animation.slideDown },
+        // The index can return the updated text after the editor closes.
+        // Fade in without fixing the wrapper to the previous body's height.
+        return h("div.editable", { enterAnimation: Animation.show },
           h("a.icon.icon-edit", {
             key: this.node, href: "#Edit", title: _("Edit"), "aria-label": _("Edit"), onclick: this.handleEditClick
           }),
