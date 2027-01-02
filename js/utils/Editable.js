@@ -61,7 +61,9 @@
         ));
       } else {
         return h("div.editable", { enterAnimation: Animation.slideDown },
-          h("a.icon.icon-edit", { key: this.node, href: "#Edit", onclick: this.handleEditClick }),
+          h("a.icon.icon-edit", {
+            key: this.node, href: "#Edit", title: _("Edit"), "aria-label": _("Edit"), onclick: this.handleEditClick
+          }),
           !body ? h(this.type, h("span.empty", { onclick: this.handleEditClick }, this.empty_text))
             : this.render_body ? this.render_body(body)
             : h(this.type, body)
