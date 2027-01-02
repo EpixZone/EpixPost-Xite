@@ -982,19 +982,18 @@
       }, failed);
     }
 
-    handleFollowClick(e) {
-      if (this.submitting_follow) return false;
-      this.submitting_follow = true;
-      if (!this.isFollowed()) {
-        Page.user.followUser(this.hub, this.auth_address, this.row.user_name, (res) => {
+    handleFollowClick() {
+      if (!this.submitting_follow) {
+        this.submitting_follow = true;
+        const complete = () => {
           this.submitting_follow = false;
-          return Page.projector.scheduleRender();
-        });
-      } else {
-        Page.user.unfollowUser(this.hub, this.auth_address, (res) => {
-          this.submitting_follow = false;
-          return Page.projector.scheduleRender();
-        });
+          Page.projector.scheduleRender();
+        };
+        if (this.isFollowed()) {
+          Page.user.unfollowUser(this.hub, this.auth_address, complete);
+        } else {
+          Page.user.followUser(this.hub, this.auth_address, this.row.user_name, complete);
+        }
       }
       return false;
     }
